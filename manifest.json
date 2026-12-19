@@ -1,0 +1,11 @@
+{
+    "display_name": "Pocket Artbook",
+    "loading_order": 115,
+    "requires": [],
+    "optional": [],
+    "js": "pa_entry.js",
+    "css": "pa_styles.css",
+    "author": "Gerodot535 & Cute Assistant (Gemini 4.0 Carbon)",
+    "version": "1.5.0-beta",
+    "homePage": "https://github.com/Gerodot535/st-pocket-artbook"
+}
