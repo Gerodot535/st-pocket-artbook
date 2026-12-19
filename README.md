@@ -1,4 +1,4 @@
-# Pocket Artbook — v1.5.0-beta 🎨📖
+# Pocket Artbook — v1.6.1-beta 🎨📖
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 
@@ -10,7 +10,7 @@ An atmospheric, mobile- and desktop-friendly visual scene, concept-art almanac, 
 
 - **In-Chat Categorized "Art" Popover (1 to 4 Frames at Once):**
   - **Story & Frames:** Pure cinematic **Scene** (no comic panels or turnaround clutter), multi-panel **Comic** (`Auto`, `Manhwa / Webtoon`, `Bara`, `Japanese Manga`, `Western Graphic Novel`, `4-Koma` — either with on-art speech bubbles or as clean textless frames + literary story prose beneath), and freeform **Idea**.
-  - **Concept Art:** Collector-grade **Character** sheets and strictly uninhabited **Location**, **Item**, and **Map** spreads (characters and face references are automatically excluded when depicting inanimate objects, rooms, or maps).
+  - **Concept Art:** 100% anchor-free, non-formulaic multi-panel **Character** studies and strictly uninhabited **Location**, **Item**, and **Map** spreads — **textless and storyless by default**, with zero rigid templates, zero forced palettes, zero taste bans, and quick `Textless / With Text` switching right in chat.
   - **Custom Starred Buttons & Custom Categories:** Design your own reusable one-click art buttons (e.g., *News Chronicle*, *Tarot Spread*, *Wanted Poster*) manually or with AI, optionally attaching a **one-time visual example image** so Vision AI extracts its layout structure without hardcoding names or saving heavy files.
 - **Preset-Faithful `<DATABASE>` Routing & Flexible Chat Slice (`1–500` or `All` Messages):**
   - Sends requests either **Through Active RP Preset** using lightweight `[[PA_...]]` tags (zero JSON overhead, preserving quotes in dialogues and automatically deconflicting competing inline `<ART_MECHANISM>` toggles) or via **JSON Schema**.

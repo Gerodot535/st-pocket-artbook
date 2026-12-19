@@ -1,8 +1,8 @@
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl } from './pab_core_utils.js?v=1.5.0-beta-mxubhs4z';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.5.0-beta-mxubhs4z';
+import { getTavernContext, urlToDataUrl } from './pab_core_utils.js?v=1.6.1-beta-mxukoy83';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.6.1-beta-mxukoy83';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -156,6 +156,9 @@ export function collectHonestSceneContext(mesId, {
     messageCount = 5,
     transportMode = 'prefill_user_msg',
     hideCharDefinitions = false,
+    hideUserDef = false,
+    hideCharOnlyDef = false,
+    hideScenarioDef = false,
     includeCharBio = undefined,
     includePersona = undefined,
 } = {}) {
@@ -182,16 +185,16 @@ export function collectHonestSceneContext(mesId, {
             const pers = cleanHangulAndHtml(expandSimpleIdentityMacros(chObj.personality || chObj?.data?.personality || '', cName, userName, ctx));
             const scen = cleanHangulAndHtml(expandSimpleIdentityMacros(chObj.scenario || chObj?.data?.scenario || '', cName, userName, ctx));
             const parts = [
-                desc ? `[Character Card (${cName})]:\n${desc}` : '',
-                pers ? `[Character Personality (${cName})]:\n${pers}` : '',
-                scen ? `[Scenario]:\n${scen}` : '',
+                (desc && !hideCharOnlyDef) ? `[Character Card (${cName})]:\n${desc}` : '',
+                (pers && !hideCharOnlyDef) ? `[Character Personality (${cName})]:\n${pers}` : '',
+                (scen && !hideScenarioDef) ? `[Scenario]:\n${scen}` : '',
             ].filter(Boolean);
             if (parts.length > 0) blocks.push(parts.join('\n\n'));
         }
     }
 
     if (shouldIncludePersona) {
-        const rawPersona = ctx?.powerUserSettings?.persona_description || globalThis.power_user?.persona_description || '';
+        const rawPersona = hideUserDef ? '' : (ctx?.powerUserSettings?.persona_description || globalThis.power_user?.persona_description || '');
         const pDesc = cleanHangulAndHtml(expandSimpleIdentityMacros(rawPersona, characterName, userName, ctx));
         if (pDesc) blocks.push(`[Player Persona (${userName})]:\n${pDesc}`);
     }
@@ -348,6 +351,31 @@ export function parseSlotRefineResponse(rawText, fallbackCaption = '') {
     };
 }
 
+const VALID_AI_ASPECT_RATIOS = new Set([
+    '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9',
+    '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20', '4:1', '1:4', '8:1', '1:8',
+]);
+
+export function normalizeFrameCharactersPresence(rawVal = '', visualPrompt = '') {
+    const p = String(visualPrompt || '');
+    if (/CHARACTERS\s+IN\s+THE\s+IMAGE\s*:\s*no\b|\bno\s+(?:humans|characters|people)\s+in\s+frame\b|\buninhabited\s+view\b/i.test(p)) {
+        return 'none';
+    }
+    const v = String(rawVal || '').trim().toLowerCase();
+    if (!v) return 'auto';
+    if (v === 'none' || v === 'no' || v === 'false' || v === '0' || v.includes('uninhabited') || v.includes('no_char')) return 'none';
+    if (v === 'char_only' || v === 'char' || v === 'character' || v === 'npc') return 'char_only';
+    if (v === 'user_only' || v === 'user' || v === 'persona' || v === 'player') return 'user_only';
+    if (v === 'both' || v === 'yes' || v === 'true' || v === 'all') return 'both';
+    return 'auto';
+}
+
+export function normalizeAiAspectRatioChoice(rawVal = '') {
+    const m = String(rawVal || '').trim().match(/\b(19\.5:9|9:19\.5|20:9|9:20|21:9|16:9|9:16|5:4|4:5|4:3|3:4|3:2|2:3|2:1|1:2|4:1|1:4|8:1|1:8|1:1)\b/);
+    if (!m) return '';
+    return VALID_AI_ASPECT_RATIOS.has(m[1]) ? m[1] : '';
+}
+
 export function parseResilientBatchJson(rawText, fallbackCount = 1) {
     const stripped = stripReasoningBlocks(rawText);
     if (!stripped) {
@@ -366,14 +394,18 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
         const tagArtworks = rawBlocks
             .map((blk, idx) => {
                 const prm = extractTagValue(blk, 'PA_PROMPT') || (tagArtBlocks.length > 0 ? blk.replace(/\[\[PA_[A-Z_]+\]\][\s\S]*?\[\[\/PA_[A-Z_]+\]\]/gi, '').trim() : singleTagPrompt);
+                const charsRaw = extractTagValue(blk, 'PA_CHARS');
+                const aspRaw = extractTagValue(blk, 'PA_ASPECT');
                 return {
                     caption: extractTagValue(blk, 'PA_CAPTION') || titleFromTag || `Кадр ${idx + 1}`,
                     story_caption: extractTagValue(blk, 'PA_STORY'),
                     visual_prompt: prm,
+                    characters_in_frame: normalizeFrameCharactersPresence(charsRaw, prm),
+                    aspect_ratio: normalizeAiAspectRatioChoice(aspRaw),
                 };
             })
             .filter((x) => Boolean(x.visual_prompt))
-            .slice(0, Math.max(1, fallbackCount));
+            .slice(0, Math.max(8, Number(fallbackCount) || 1));
 
         if (tagArtworks.length > 0) {
             const combinedStories = tagArtworks.map((a) => a.story_caption).filter(Boolean).join('\n\n');
@@ -393,7 +425,13 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
             overall_title: 'Иллюстрация сцены',
             hidden_description: '',
             layout_signature: '',
-            artworks: [{ caption: 'Арт сцены', story_caption: '', visual_prompt: stripped }],
+            artworks: [{
+                caption: 'Арт сцены',
+                story_caption: '',
+                visual_prompt: stripped,
+                characters_in_frame: normalizeFrameCharactersPresence('', stripped),
+                aspect_ratio: '',
+            }],
         };
     }
 
@@ -403,17 +441,24 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
             caption: parsed.title || parsed.overall_title || 'Арт сцены',
             story_caption: parsed.story_caption || parsed.story || '',
             visual_prompt: parsed.visual_prompt || parsed.image_prompt || parsed.prompt,
+            characters_in_frame: parsed.characters_in_frame || '',
+            aspect_ratio: parsed.aspect_ratio || '',
         }];
     }
 
     const cleanArtworks = list
-        .map((x, idx) => ({
-            caption: String(x?.caption || x?.title || `Кадр ${idx + 1}`).trim(),
-            story_caption: String(x?.story_caption || x?.story || x?.narrative || x?.dialogue || '').trim(),
-            visual_prompt: String(x?.visual_prompt || x?.image_prompt || x?.prompt || '').trim(),
-        }))
+        .map((x, idx) => {
+            const vPrm = String(x?.visual_prompt || x?.image_prompt || x?.prompt || '').trim();
+            return {
+                caption: String(x?.caption || x?.title || `Кадр ${idx + 1}`).trim(),
+                story_caption: String(x?.story_caption || x?.story || x?.narrative || x?.dialogue || '').trim(),
+                visual_prompt: vPrm,
+                characters_in_frame: normalizeFrameCharactersPresence(x?.characters_in_frame || x?.has_characters, vPrm),
+                aspect_ratio: normalizeAiAspectRatioChoice(x?.aspect_ratio || x?.aspectRatio),
+            };
+        })
         .filter((x) => Boolean(x.visual_prompt))
-        .slice(0, Math.max(1, fallbackCount));
+        .slice(0, Math.max(8, Number(fallbackCount) || 1));
 
     if (cleanArtworks.length === 0) {
         throw new Error('ИИ не вернул визуальный промпт. Откройте Инспектор для проверки ответа.');

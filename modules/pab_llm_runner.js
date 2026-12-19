@@ -5,12 +5,15 @@ import {
     getTavernContext,
     lastRequestDiagnostics,
     sanitizePayloadStringForLog,
-} from './pab_core_utils.js?v=1.5.0-beta-mxubhs4z';
+} from './pab_core_utils.js?v=1.6.1-beta-mxukoy83';
 
 // Macros that always represent dynamic last-message pointers (replaced by Pocket Artbook's exact N-message slice)
 const ALWAYS_CHAT_POINTER_MACRO_RE = /\{\{\s*(?:lastMessage|lastCharMessage|lastUserMessage|lastMessageId)\s*\}\}/gi;
 
 // Character & Persona definition macros (kept by default when hideCharDefinitions === false; stripped when true!)
+const USER_ONLY_DEF_MACRO_RE = /\{\{\s*(?:persona|personaDescription|iig_user_description|user_appearance)\s*\}\}/gi;
+const CHAR_ONLY_DEF_MACRO_RE = /\{\{\s*(?:description|charPrompt|char_prompt|personality|mesExamples|mesExamplesRaw|charDepthPrompt|depth_prompt|charJailbreak|char_version|iig_char_description|char_appearance|example_dialogue)\s*\}\}/gi;
+const SCENARIO_ONLY_DEF_MACRO_RE = /\{\{\s*(?:scenario)\s*\}\}/gi;
 const CHAR_DEF_MACRO_RE = /\{\{\s*(?:description|charPrompt|char_prompt|personality|scenario|mesExamples|mesExamplesRaw|charDepthPrompt|depth_prompt|charJailbreak|char_version|persona|personaDescription|iig_char_description|iig_user_description|char_appearance|user_appearance|example_dialogue)\s*\}\}/gi;
 
 // World Info / Lorebooks & Chronicle macros (kept by default when hideWorldInfo === false; stripped when true!)
@@ -53,6 +56,9 @@ function collapseEmptyMacroWrappers(str) {
 export function filterPresetPromptBlock(rawBlockText, {
     hideCharDefinitions = false,
     hideWorldInfo = false,
+    hideUserDef = false,
+    hideCharOnlyDef = false,
+    hideScenarioDef = false,
     shieldIdentity = false,
 } = {}) {
     const src = String(rawBlockText ?? '');
@@ -94,6 +100,31 @@ export function filterPresetPromptBlock(rawBlockText, {
             cleaned = cleaned.replace(CHAR_DEF_MACRO_RE, '');
             touched = true;
         }
+    } else {
+        if (hideUserDef) {
+            USER_ONLY_DEF_MACRO_RE.lastIndex = 0;
+            if (USER_ONLY_DEF_MACRO_RE.test(cleaned)) {
+                USER_ONLY_DEF_MACRO_RE.lastIndex = 0;
+                cleaned = cleaned.replace(USER_ONLY_DEF_MACRO_RE, '');
+                touched = true;
+            }
+        }
+        if (hideCharOnlyDef) {
+            CHAR_ONLY_DEF_MACRO_RE.lastIndex = 0;
+            if (CHAR_ONLY_DEF_MACRO_RE.test(cleaned)) {
+                CHAR_ONLY_DEF_MACRO_RE.lastIndex = 0;
+                cleaned = cleaned.replace(CHAR_ONLY_DEF_MACRO_RE, '');
+                touched = true;
+            }
+        }
+        if (hideScenarioDef) {
+            SCENARIO_ONLY_DEF_MACRO_RE.lastIndex = 0;
+            if (SCENARIO_ONLY_DEF_MACRO_RE.test(cleaned)) {
+                SCENARIO_ONLY_DEF_MACRO_RE.lastIndex = 0;
+                cleaned = cleaned.replace(SCENARIO_ONLY_DEF_MACRO_RE, '');
+                touched = true;
+            }
+        }
     }
 
     if (hideWorldInfo) {
@@ -130,9 +161,23 @@ export function stripActiveChatMacrosFromPresetBlock(rawBlockText) {
     });
 }
 
-function scrubDirectPayloadLeakMacros(payload, { hideCharDefinitions = false, hideWorldInfo = false, shieldIdentity = false } = {}) {
+function scrubDirectPayloadLeakMacros(payload, {
+    hideCharDefinitions = false,
+    hideWorldInfo = false,
+    hideUserDef = false,
+    hideCharOnlyDef = false,
+    hideScenarioDef = false,
+    shieldIdentity = false,
+} = {}) {
     if (typeof payload !== 'string') return payload;
-    return filterPresetPromptBlock(payload, { hideCharDefinitions, hideWorldInfo, shieldIdentity });
+    return filterPresetPromptBlock(payload, {
+        hideCharDefinitions,
+        hideWorldInfo,
+        hideUserDef,
+        hideCharOnlyDef,
+        hideScenarioDef,
+        shieldIdentity,
+    });
 }
 
 function resolveNativeMarkerSlotContent(ctx, slotId) {
@@ -211,11 +256,17 @@ export function buildPresetAlignedMessages(
         stripActiveCharFromPreset = false,
         hideCharDefinitions = false,
         hideWorldInfo = false,
+        hideUserDef = false,
+        hideCharOnlyDef = false,
+        hideScenarioDef = false,
         outTrace = null,
     } = {},
 ) {
     const effectiveHideDefs = Boolean(hideCharDefinitions || stripActiveCharFromPreset);
     const effectiveHideWi = Boolean(hideWorldInfo || stripActiveCharFromPreset);
+    const effHideUser = Boolean(effectiveHideDefs || hideUserDef);
+    const effHideChar = Boolean(effectiveHideDefs || hideCharOnlyDef);
+    const effHideScen = Boolean(effectiveHideDefs || hideScenarioDef);
     const shieldIdentity = Boolean(stripActiveCharFromPreset);
 
     const oai = ctx?.chatCompletionSettings || {};
@@ -270,7 +321,9 @@ export function buildPresetAlignedMessages(
 
         if (CHAR_MARKER_SLOTS.has(id)) {
             if (effectiveHideDefs) return null;
-            if ((id === 'charDescription' || id === 'charPersonality' || id === 'scenario') && hasCustomDescMacro) return null;
+            if ((id === 'charDescription' || id === 'charPersonality') && (effHideChar || hasCustomDescMacro)) return null;
+            if (id === 'scenario' && (effHideScen || hasCustomDescMacro)) return null;
+            if (id === 'personaDescription' && effHideUser) return null;
             if (id === 'personaDescription' && hasCustomPersonaMacro) return null;
             const markerText = resolveNativeMarkerSlotContent(ctx, id);
             if (!markerText) return null;
@@ -306,6 +359,9 @@ export function buildPresetAlignedMessages(
         const finalContent = filterPresetPromptBlock(p.content, {
             hideCharDefinitions: effectiveHideDefs,
             hideWorldInfo: effectiveHideWi,
+            hideUserDef: effHideUser,
+            hideCharOnlyDef: effHideChar,
+            hideScenarioDef: effHideScen,
             shieldIdentity,
         });
 
@@ -396,6 +452,9 @@ export function buildPresetAlignedMessages(
         const prefillStr = filterPresetPromptBlock(oai.assistant_prefill, {
             hideCharDefinitions: effectiveHideDefs,
             hideWorldInfo: effectiveHideWi,
+            hideUserDef: effHideUser,
+            hideCharOnlyDef: effHideChar,
+            hideScenarioDef: effHideScen,
             shieldIdentity,
         });
         if (prefillStr.length > 0) {
@@ -572,6 +631,9 @@ export async function runLlmGeneration({
     stripActiveCharFromPreset = false,
     hideCharDefinitions = false,
     hideWorldInfo = false,
+    hideUserDef = false,
+    hideCharOnlyDef = false,
+    hideScenarioDef = false,
     stream = undefined,
     reasoningEffortOverride = undefined,
     visionImageUrls = [],
@@ -586,6 +648,9 @@ export async function runLlmGeneration({
 
     const effectiveHideDefs = Boolean(hideCharDefinitions || stripActiveCharFromPreset);
     const effectiveHideWi = Boolean(hideWorldInfo || stripActiveCharFromPreset);
+    const effHideUser = Boolean(effectiveHideDefs || hideUserDef);
+    const effHideChar = Boolean(effectiveHideDefs || hideCharOnlyDef);
+    const effHideScen = Boolean(effectiveHideDefs || hideScenarioDef);
 
     const rawDataFn = ctx.generateRawData;
     const rawFn = ctx.generateRaw;
@@ -637,6 +702,9 @@ export async function runLlmGeneration({
                 stripActiveCharFromPreset,
                 hideCharDefinitions: effectiveHideDefs,
                 hideWorldInfo: effectiveHideWi,
+                hideUserDef: effHideUser,
+                hideCharOnlyDef: effHideChar,
+                hideScenarioDef: effHideScen,
                 stream,
                 reasoningEffortOverride,
                 visionImageUrls: [],
@@ -662,6 +730,9 @@ export async function runLlmGeneration({
                 stripActiveCharFromPreset,
                 hideCharDefinitions: effectiveHideDefs,
                 hideWorldInfo: effectiveHideWi,
+                hideUserDef: effHideUser,
+                hideCharOnlyDef: effHideChar,
+                hideScenarioDef: effHideScen,
                 outTrace: presetTrace,
             });
             sysPayload = '';
@@ -947,11 +1018,17 @@ export async function runLlmGeneration({
             const safeDirectPrompt = scrubDirectPayloadLeakMacros(cleanPromptPayload, {
                 hideCharDefinitions: effectiveHideDefs,
                 hideWorldInfo: effectiveHideWi,
+                hideUserDef: effHideUser,
+                hideCharOnlyDef: effHideChar,
+                hideScenarioDef: effHideScen,
                 shieldIdentity: Boolean(stripActiveCharFromPreset),
             });
             const safeDirectSys = scrubDirectPayloadLeakMacros(sysPayload, {
                 hideCharDefinitions: effectiveHideDefs,
                 hideWorldInfo: effectiveHideWi,
+                hideUserDef: effHideUser,
+                hideCharOnlyDef: effHideChar,
+                hideScenarioDef: effHideScen,
                 shieldIdentity: Boolean(stripActiveCharFromPreset),
             });
             const effectiveTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0

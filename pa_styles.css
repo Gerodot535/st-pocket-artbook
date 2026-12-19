@@ -455,49 +455,90 @@ details.pa-mini-addon[open] > summary {
     border: 1px solid var(--ps-accent-line);
     margin-right: 5px;
 }
-.pa-chat-images-1 { display: block; background: #0f0e11; }
+.pa-chat-images-1 {
+    display: flex;
+    flex-direction: column;
+    background: #0d0c10;
+}
 .pa-chat-images-1 img {
     width: 100%;
     height: auto;
-    max-height: 720px;
+    max-height: none;
     object-fit: contain;
     display: block;
     cursor: zoom-in;
 }
 .pa-chat-images-multi {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 6px;
-    padding: 6px;
-    background: #0f0e11;
-    align-items: start;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0;
+    background: var(--ps-bg);
 }
 .pa-chat-images-multi img {
     width: 100%;
     height: auto;
-    max-height: 540px;
+    max-height: none;
     object-fit: contain;
     background: #0b0a0e;
-    border-radius: 6px;
     display: block;
     cursor: zoom-in;
 }
 .pa-slot-wrap {
     position: relative;
-    border-radius: 6px;
     overflow: hidden;
-    background: #141318;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--ps-card);
+    border-bottom: 1px solid var(--ps-line);
     display: flex;
     flex-direction: column;
 }
-.pa-slot-top-fabs {
-    position: absolute;
-    top: 6px;
-    right: 6px;
+.pa-slot-wrap:last-child { border-bottom: none; }
+.pa-slot-underbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 7px 10px;
+    background: var(--ps-card);
+    border-top: 1px solid var(--ps-line);
+}
+.pa-slot-meta {
+    font-size: 11.4px;
+    font-weight: 600;
+    color: var(--ps-muted);
     display: inline-flex;
-    gap: 4px;
-    z-index: 4;
+    align-items: center;
+    gap: 6px;
+}
+.pa-slot-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+.pa-slot-timer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--ps-field);
+    border-top: 1px solid var(--ps-line);
+    font-size: 11.6px;
+}
+.pa-slot-timer-row.pa-timer-active {
+    background: var(--ps-accent-soft);
+    border-top-color: var(--ps-accent-line);
+}
+.pa-slot-timer-lbl {
+    color: var(--ps-muted);
+    font-weight: 500;
+    min-width: 0;
+}
+.pa-slot-timer-row.pa-timer-active .pa-slot-timer-lbl {
+    color: var(--ps-accent);
+    font-weight: 700;
 }
 .pa-slot-regen-fab {
     height: 26px;
@@ -1056,3 +1097,129 @@ html body #chat .pa-mes-host input[type="number"].ps-in {
 .pa-zoom-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .pa-zoom-stage.pa-2x { align-items: flex-start; justify-content: flex-start; }
 .pa-zoom-stage.pa-2x img { max-width: none; max-height: none; width: 210%; }
+
+.pa-q-btn {
+    width: 21px;
+    height: 21px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid var(--ps-line-strong);
+    background: var(--ps-field);
+    color: var(--ps-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.pa-q-btn.pa-on, .pa-q-btn:hover {
+    border-color: var(--ps-accent);
+    color: var(--ps-accent);
+    background: var(--ps-accent-soft);
+}
+.pa-q-box {
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--ps-accent-line);
+    background: var(--ps-accent-soft);
+    color: var(--ps-text);
+    font-size: 11.8px;
+    line-height: 1.45;
+}
+
+/* ── v1.6.1 COMFORTABLE LARGE MOBILE POPOVER & CHAT CONTROLS (EYE-FRIENDLY!) ── */
+.pa-mes-host .pa-art-btn {
+    min-height: 36px !important;
+    padding: 7px 14px !important;
+    font-size: 13.8px !important;
+    border-radius: 8px !important;
+}
+.pa-mes-host .pa-popover {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 14px !important;
+    gap: 12px !important;
+    border-radius: 10px !important;
+    box-sizing: border-box !important;
+}
+.pa-mes-host .pa-pop-top {
+    padding-bottom: 8px !important;
+}
+.pa-mes-host .pa-pop-lbl {
+    font-size: 13.5px !important;
+}
+.pa-mes-host .pa-count-btn {
+    min-width: 36px !important;
+    height: 34px !important;
+    font-size: 13.5px !important;
+    border-radius: 7px !important;
+}
+.pa-mes-host .pa-cat-tab {
+    min-height: 34px !important;
+    padding: 6px 12px !important;
+    font-size: 13px !important;
+}
+.pa-mes-host .pa-act-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+}
+.pa-mes-host .pa-act-btn,
+.pa-mes-host .pa-action-btn {
+    min-height: 44px !important;
+    padding: 9px 12px !important;
+    font-size: 13.8px !important;
+    border-radius: 8px !important;
+}
+.pa-mes-host .pa-refine-box {
+    gap: 10px !important;
+    padding: 4px 0 !important;
+}
+.pa-mes-host .ps-seg-btn {
+    min-height: 38px !important;
+    padding: 7px 10px !important;
+    font-size: 13.2px !important;
+}
+.pa-mes-host .ps-select {
+    min-height: 40px !important;
+    padding: 8px 11px !important;
+    font-size: 13.6px !important;
+    border-radius: 8px !important;
+}
+.pa-mes-host .pa-idea-ta {
+    min-height: 116px !important;
+    padding: 11px 12px !important;
+    font-size: 14.4px !important;
+    line-height: 1.5 !important;
+    resize: vertical !important;
+    border-radius: 8px !important;
+}
+.pa-mes-host .pa-go-btn {
+    min-height: 44px !important;
+    padding: 10px 16px !important;
+    font-size: 14.5px !important;
+    border-radius: 8px !important;
+}
+.pa-mes-host details.pa-mini-addon > summary {
+    padding: 10px 12px !important;
+    font-size: 13px !important;
+}
+.pa-mes-host .pa-mini-addon-body {
+    padding: 10px 11px !important;
+    gap: 8px !important;
+}
+.pa-mes-host .pa-mini-btn {
+    min-height: 34px !important;
+    padding: 5px 11px !important;
+    font-size: 12.8px !important;
+}
+.pa-mes-host .pa-slot-underbar,
+.pa-mes-host .pa-slot-timer-row,
+.pa-mes-host .pa-chat-foot-bar {
+    padding: 9px 12px !important;
+    font-size: 13px !important;
+}
+.pa-mes-host .pa-wand-style-sel {
+    min-height: 34px !important;
+    font-size: 12.8px !important;
+    padding: 5px 9px !important;
+}

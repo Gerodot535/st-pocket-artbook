@@ -4,9 +4,12 @@
 import {
     getTavernContext,
     lastRequestDiagnostics,
-} from './modules/pab_core_utils.js?v=1.5.0-beta-mxubhs4z';
+    coerceAspectToSupported,
+    getRandomAspectPoolForSupported,
+} from './modules/pab_core_utils.js?v=1.6.1-beta-mxukoy83';
 import {
     ensureLiveSillyImagesBridge,
+    onLiveSillyImagesBridgeReady,
     listImageExtensionBuckets,
     detectNativeStSd,
     isNativeStSdActive,
@@ -16,25 +19,27 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.5.0-beta-mxubhs4z';
+} from './modules/pab_art_engine.js?v=1.6.1-beta-mxukoy83';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.5.0-beta-mxubhs4z';
+} from './modules/pab_llm_runner.js?v=1.6.1-beta-mxukoy83';
 import {
     STYLE_ONLY_REF_INSTRUCTION,
     SCENE_AWARE_REF_INSTRUCTION,
     ARTBOOK_BATCH_JSON_SCHEMA,
+    buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
     ADDON_PROMPT_AI_JSON_SCHEMA,
     SLOT_REFINE_JSON_SCHEMA,
     COMIC_PRESET_OPTIONS,
     COMIC_DELIVERY_OPTIONS,
+    CONCEPT_TEXT_MODE_OPTIONS,
     resolveBuiltinAllowCharacters,
     buildInstantArtbookTask,
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.5.0-beta-mxubhs4z';
+} from './modules/pa_prompts.js?v=1.6.1-beta-mxukoy83';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -46,7 +51,7 @@ import {
     parseResilientBatchJson,
     saveDataUrlZeroCompression,
     injectArtbookIntoOutgoingPrompt,
-} from './modules/pa_runtime_helpers.js?v=1.5.0-beta-mxubhs4z';
+} from './modules/pa_runtime_helpers.js?v=1.6.1-beta-mxukoy83';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -64,6 +69,7 @@ const ICONS = {
     news: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8V6Z"/></svg>`,
     spark: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>`,
     sliders: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
+    palette: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.68 0-.43-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.12a1.65 1.65 0 0 1 1.67-1.67H16.5c3.05 0 5.5-2.45 5.5-5.5C22 5.95 17.5 2 12 2z"/></svg>`,
     brush: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18.4 3.6a2.1 2.1 0 0 1 3 3L11.5 16.5l-4 1 1-4L18.4 3.6z"/><path d="M4 20c1.4 0 2.7-.5 3.4-1.6.5-.8.4-1.8-.3-2.5-.7-.7-1.7-.8-2.5-.3C3.5 16.3 3 17.6 3 19c0 .6.4 1 1 1z"/></svg>`,
     layers: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>`,
     starFill: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
@@ -153,13 +159,19 @@ function createDefaultProfileData() {
         stSdCustomStyle: '',
         imageNegativeId: '',
         imageCustomNegative: '',
-        imageAspectRatio: 'native',
+        imageAspectRatio: 'ai_auto', // 'ai_auto' (AI chooses from Gemini 3.0 / model formats) | 'native' | '2:3' ...
+        sendCharAvatar: true,
+        sendUserAvatar: true,
+        useExtraSiRefs: true,
         imageRefMode: 'auto_lorebook', // 'auto_lorebook' | 'auto_plus_picked' | 'pick_sillyimages' | 'off'
         refInstructionMode: 'sillyimages', // 'sillyimages' | 'style_only' | 'face_scene_clothes'
+        sendCharAvatarMode: 'on',
+        sendUserAvatarMode: 'on',
         pickedRefUids: [],
         onArtLanguage: 'auto', // 'auto' | 'ru' | 'en' | 'custom' | 'none'
         customOnArtLanguage: '',
         conceptDensity: 'max_almanac', // 'max_almanac' | 'balanced' | 'focused'
+        conceptTextMode: 'none', // 'none' (default: 100% textless concept art!) | 'nameplate' | 'labels'
         conceptCustomNote: '',
         comicPreset: 'auto',
         comicDelivery: 'single_page', // 'single_page' | 'art_plus_story'
@@ -168,6 +180,10 @@ function createDefaultProfileData() {
         storyCaptionMode: 'off', // 'off' | 'auto' | 'on'
         defaultContextMode: 'auto', // 'auto' | 'none' | 'text_only' | 'art_only' | 'both'
         transportMode: 'prefill_user_msg',
+        sendUserDef: true,
+        sendCharDef: true,
+        sendScenarioDef: true,
+        sendLorebooksDef: true,
         hideCharDefinitions: false, // Unchecked by default -> {{description}} & {{persona}} sent naturally via <DATABASE>!
         hideWorldInfo: false, // Unchecked by default -> Lorebooks & Memory sent naturally via <DATABASE>!
         reasoningEffort: 'auto',
@@ -179,6 +195,7 @@ function defaultRootConfig() {
     return {
         theme: 'dore',
         showBotButton: true,
+        showHelpButtons: true,
         artCount: 1,
         activePresetId: 'preset_base',
         presets: [
@@ -220,13 +237,14 @@ const runtime = {
     albumScopeTouched: false,
 
     // Custom button editor form
+    openHelpId: '',
     editingBtnId: '',
     btnFormName: '',
     btnFormIcon: '',
     btnFormCategoryId: 'cat_custom',
     btnFormNewCatName: '',
     btnFormType: 'special',
-    btnFormAllowChars: true,
+    btnFormAllowChars: 'auto',
     btnFormScope: 'from_scene',
     btnFormWish: '',
     btnFormPrompt: '',
@@ -409,6 +427,20 @@ function getRootConfig() {
     }
 
     return cur;
+}
+
+function migrateProfileToV16(c) {
+    if (!c || typeof c !== 'object' || c._v16Migrated) return c;
+    c._v16Migrated = true;
+    if (!c.imageAspectRatio || c.imageAspectRatio === 'native') c.imageAspectRatio = 'ai_auto';
+    if (c.sendCharAvatar === undefined) c.sendCharAvatar = true;
+    if (c.sendUserAvatar === undefined) c.sendUserAvatar = true;
+    if (c.useExtraSiRefs === undefined) c.useExtraSiRefs = true;
+    if (c.sendUserDef === undefined) c.sendUserDef = !c.hideCharDefinitions;
+    if (c.sendCharDef === undefined) c.sendCharDef = !c.hideCharDefinitions;
+    if (c.sendScenarioDef === undefined) c.sendScenarioDef = !c.hideCharDefinitions;
+    if (c.sendLorebooksDef === undefined) c.sendLorebooksDef = !c.hideWorldInfo;
+    return c;
 }
 
 function getActiveProfile(root = getRootConfig()) {
@@ -676,29 +708,64 @@ function consumePinnedContextArtsAfterSuccessfulBatch(root) {
     }
 }
 
-function resolveEffectiveRefOptions(profileCfg, matchContextStr = '', allowCharacters = true) {
-    if (allowCharacters === false && profileCfg.refInstructionMode !== 'style_only') {
-        return { refMode: 'off', pickedUids: [], refOverride: '' };
+function resolveEffectiveRefOptions(profileCfg, matchContextStr = '', allowCharacters = true, frameCharsPresence = 'auto') {
+    const noPeopleInShot = allowCharacters === false || frameCharsPresence === 'none';
+    if (noPeopleInShot && profileCfg.refInstructionMode !== 'style_only') {
+        return {
+            refMode: 'off',
+            pickedUids: [],
+            refOverride: '',
+            sendCharAvatarOverride: 'off',
+            sendUserAvatarOverride: 'off',
+        };
     }
 
-    let refMode = profileCfg.imageRefMode || 'auto_lorebook';
+    const extraSiEnabled = profileCfg.useExtraSiRefs !== false && profileCfg.imageRefMode !== 'off';
+    let refMode = extraSiEnabled ? (profileCfg.imageRefMode || 'auto_lorebook') : 'off';
     let pickedUids = Array.isArray(profileCfg.pickedRefUids) ? [...profileCfg.pickedRefUids] : [];
 
     if (refMode === 'auto_plus_picked') {
-        const autoHits = allowCharacters === false
+        const autoHits = noPeopleInShot
             ? []
             : matchSillyImagesReferencesByText(profileCfg.imageSource || 'auto', matchContextStr, 40);
         pickedUids = [...new Set([...pickedUids, ...autoHits.map((x) => x.uid)])];
-        refMode = pickedUids.length > 0 ? 'pick_sillyimages' : (allowCharacters === false ? 'off' : 'auto_lorebook');
+        refMode = pickedUids.length > 0 ? 'pick_sillyimages' : (noPeopleInShot ? 'off' : 'auto_lorebook');
     }
 
     let refOverride = '';
     if (profileCfg.refInstructionMode === 'style_only') refOverride = STYLE_ONLY_REF_INSTRUCTION;
     else if (profileCfg.refInstructionMode === 'face_scene_clothes') refOverride = SCENE_AWARE_REF_INSTRUCTION;
-    return { refMode, pickedUids, refOverride };
+
+    const disableHeroFaces = noPeopleInShot || profileCfg.refInstructionMode === 'style_only';
+    const charBoxChecked = profileCfg.sendCharAvatar !== undefined
+        ? Boolean(profileCfg.sendCharAvatar)
+        : (profileCfg.sendCharAvatarMode !== 'off');
+    const userBoxChecked = profileCfg.sendUserAvatar !== undefined
+        ? Boolean(profileCfg.sendUserAvatar)
+        : (profileCfg.sendUserAvatarMode !== 'off');
+
+    const wantChar = !disableHeroFaces && charBoxChecked && frameCharsPresence !== 'user_only';
+    const wantUser = !disableHeroFaces && userBoxChecked && frameCharsPresence !== 'char_only';
+
+    return {
+        refMode,
+        pickedUids,
+        refOverride,
+        sendCharAvatarOverride: wantChar ? 'on' : 'off',
+        sendUserAvatarOverride: wantUser ? 'on' : 'off',
+    };
 }
 
 // ── CORE GENERATION & AI SLOT REFINEMENT ──
+
+function resolveDataHideFlags(cfg, allowChars = true) {
+    const hideUserDef = !allowChars || cfg.sendUserDef === false;
+    const hideCharOnlyDef = !allowChars || cfg.sendCharDef === false;
+    const hideScenarioDef = cfg.sendScenarioDef === false;
+    const hideLorebooksDef = cfg.sendLorebooksDef === false;
+    const effectiveHideDefs = hideUserDef && hideCharOnlyDef && hideScenarioDef;
+    return { hideUserDef, hideCharOnlyDef, hideScenarioDef, hideLorebooksDef, effectiveHideDefs };
+}
 
 async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedback) {
     const root = getRootConfig();
@@ -719,15 +786,18 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
     rerenderMessageHost(mesId);
 
     const allowChars = group.allowCharacters !== false;
-    const forceTextless = Boolean(group.isArtPlusStory || group.kind === 'scene');
+    const forceTextless = Boolean(group.isTextless || group.isArtPlusStory || group.kind === 'scene');
 
     try {
         const effectiveTransport = cfg.transportMode === 'json_schema' ? 'json_schema' : 'prefill_user_msg';
-        const effectiveHideDefs = !allowChars || Boolean(cfg.hideCharDefinitions);
+        const { hideUserDef, hideCharOnlyDef, hideScenarioDef, hideLorebooksDef, effectiveHideDefs } = resolveDataHideFlags(cfg, allowChars);
         const { sceneText } = collectHonestSceneContext(mesId, {
             messageCount: cfg.messageCount,
             transportMode: effectiveTransport,
             hideCharDefinitions: effectiveHideDefs,
+            hideUserDef,
+            hideCharOnlyDef,
+            hideScenarioDef,
         });
         const task = buildRefineSingleSlotPromptTask({
             currentPrompt: slot.prompt || '',
@@ -754,7 +824,10 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
                 reasoningEffortOverride: cfg.reasoningEffort || 'auto',
                 stripActiveCharFromPreset: false,
                 hideCharDefinitions: effectiveHideDefs,
-                hideWorldInfo: Boolean(cfg.hideWorldInfo),
+                hideWorldInfo: hideLorebooksDef,
+                hideUserDef,
+                hideCharOnlyDef,
+                hideScenarioDef,
                 stream: false,
                 signal: abortCtrl.signal,
             });
@@ -768,6 +841,8 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
         const revised = String(parsed?.revised_visual_prompt || '').trim();
         if (!revised) throw new Error('ИИ вернул пустой исправленный промпт.');
         slot.prompt = revised;
+        runtime.aiRefineSlotKey = '';
+        runtime.aiRefineDraft = '';
         if (parsed?.caption) slot.caption = String(parsed.caption).trim();
         await saveChatIfSameSession(startMeta.chatId);
         await syncAlbumAndChatGroup(groupId, (g) => {
@@ -815,7 +890,8 @@ async function generateSingleSlotInGroup(
     slot.error = '';
     rerenderMessageHost(mesId);
 
-    const allowChars = group.allowCharacters !== false;
+    const framePresence = slot.charsInFrame || 'auto';
+    const allowChars = group.allowCharacters !== false && framePresence !== 'none';
     let renderedOk = false;
 
     try {
@@ -826,8 +902,24 @@ async function generateSingleSlotInGroup(
             : slot.prompt;
 
         const matchCtx = !allowChars ? '' : (liveFullMatchText || slot.matchContext || group.characterName || '');
-        const { refMode, pickedUids, refOverride } = resolveEffectiveRefOptions(cfg, matchCtx, allowChars);
-        const extraContextRefs = buildContextArtsPayloadForSlot(root, cfg, group, slotIdx);
+        const {
+            refMode,
+            pickedUids,
+            refOverride,
+            sendCharAvatarOverride,
+            sendUserAvatarOverride,
+        } = resolveEffectiveRefOptions(cfg, matchCtx, allowChars, framePresence);
+        const extraContextRefs = allowChars ? buildContextArtsPayloadForSlot(root, cfg, group, slotIdx) : [];
+
+        const slotAspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+        const reqAspect = group.requestedAspectRatio || cfg.imageAspectRatio || 'ai_auto';
+        const rawEffectiveAspect = (!reqAspect || reqAspect === 'ai_auto')
+            ? (slot.aspectRatio || 'native')
+            : reqAspect;
+        const effectiveAspect = rawEffectiveAspect === 'native'
+            ? 'native'
+            : coerceAspectToSupported(rawEffectiveAspect, slotAspectInfo.supportedIds);
+        slot.resolvedAspect = effectiveAspect !== 'native' ? effectiveAspect : (slot.aspectRatio || '');
 
         const dataUrl = await generateCharacterPortrait(promptForEngine, {
             imageSource: cfg.imageSource || 'auto',
@@ -837,13 +929,15 @@ async function generateSingleSlotInGroup(
             imageNegativeId: cfg.imageNegativeId || '',
             imageCustomNegative: cfg.imageCustomNegative || '',
             stSdCustomStyle: cfg.stSdCustomStyle || cfg.customStyleText || '',
-            aspectRatio: cfg.imageAspectRatio || 'native',
+            aspectRatio: effectiveAspect,
             allowCharacters: allowChars,
             refMode,
             pickedRefUids: pickedUids,
             extraContextRefs,
             refMatchContext: matchCtx,
             refInstructionOverride: refOverride,
+            sendCharAvatarOverride,
+            sendUserAvatarOverride,
             signal: abortCtrl.signal,
         });
 
@@ -877,6 +971,27 @@ async function generateSingleSlotInGroup(
     return renderedOk;
 }
 
+
+function getDraftStorageKey(mesId) {
+    const meta = getActiveSessionMeta();
+    const cid = String(meta?.chatId || 'default').slice(0, 80);
+    return `pa_ref_draft_v1_${cid}_${mesId}`;
+}
+function saveRefinementDraft(mesId, text) {
+    try {
+        const k = getDraftStorageKey(mesId);
+        if (String(text || '').trim()) globalThis.localStorage?.setItem(k, String(text));
+        else globalThis.localStorage?.removeItem(k);
+    } catch {}
+}
+function readSavedRefinementDraft(mesId) {
+    try {
+        return String(globalThis.localStorage?.getItem(getDraftStorageKey(mesId)) || '');
+    } catch {
+        return '';
+    }
+}
+
 async function runSceneGeneration({
     mesId,
     actionKind = 'scene',
@@ -884,6 +999,7 @@ async function runSceneGeneration({
     allowCharacters = undefined,
     sceneScope = 'from_scene',
     withStoryCaption = undefined,
+    conceptTextModeOverride = undefined,
     messageCountOverride = undefined,
     refinement = '',
 }) {
@@ -894,6 +1010,20 @@ async function runSceneGeneration({
     const msg = ctx?.chat?.[mesId];
     if (!msg) return;
 
+    const restoreSnapshot = {
+        mesId,
+        kind: customButton ? 'custom' : actionKind,
+        customBtnId: customButton ? customButton.id : '',
+        label: customButton ? customButton.name : (BUILTIN_ACTIONS.find((a) => a.kind === actionKind)?.label || 'Арт'),
+        charsMode: allowCharacters === false ? 'no' : (allowCharacters === true ? 'yes' : 'auto'),
+        sceneScope: sceneScope || 'from_scene',
+        withStory: Boolean(withStoryCaption),
+        storyTouched: withStoryCaption !== undefined,
+        conceptTextMode: conceptTextModeOverride || cfg.conceptTextMode || 'none',
+        messageCount: messageCountOverride !== undefined ? messageCountOverride : (cfg.messageCount ?? 5),
+        refinement: String(refinement || ''),
+    };
+    if (refinement) saveRefinementDraft(mesId, refinement);
     runtime.openPopoverMesId = null;
     runtime.pendingAction = null;
     runtime.errorByMesId.delete(mesId);
@@ -910,23 +1040,39 @@ async function runSceneGeneration({
     try {
         await ensureLiveSillyImagesBridge();
 
-        const effectiveAllowChars = allowCharacters !== undefined
-            ? Boolean(allowCharacters)
-            : (customButton ? customButton.allowCharacters !== false : resolveBuiltinAllowCharacters(actionKind));
+        let effectiveCharsMode = 'auto';
+        if (allowCharacters === 'auto') effectiveCharsMode = 'auto';
+        else if (allowCharacters === false || allowCharacters === 'no') effectiveCharsMode = 'no';
+        else if (allowCharacters === true || allowCharacters === 'yes') effectiveCharsMode = 'yes';
+        else if (customButton) {
+            effectiveCharsMode = customButton.charsMode || (customButton.allowCharacters === false ? 'no' : 'auto');
+        } else {
+            effectiveCharsMode = resolveBuiltinAllowCharacters(actionKind) ? 'auto' : 'no';
+        }
+        const effectiveAllowChars = effectiveCharsMode !== 'no';
 
         const effectiveTransport = cfg.transportMode === 'json_schema' ? 'json_schema' : 'prefill_user_msg';
-        const effectiveHideDefs = !effectiveAllowChars || Boolean(cfg.hideCharDefinitions);
+        const hideUserDef = !effectiveAllowChars || cfg.sendUserDef === false;
+        const hideCharOnlyDef = !effectiveAllowChars || cfg.sendCharDef === false;
+        const hideScenarioDef = cfg.sendScenarioDef === false;
+        const hideLorebooksDef = cfg.sendLorebooksDef === false;
+        const effectiveHideDefs = hideUserDef && hideCharOnlyDef && hideScenarioDef;
 
         const { sceneText, matchNamesText, compactMatchHint, characterName, messagesIncluded } = collectHonestSceneContext(mesId, {
             messageCount: effectiveMsgCount,
             transportMode: effectiveTransport,
             hideCharDefinitions: effectiveHideDefs,
+            hideUserDef,
+            hideCharOnlyDef,
+            hideScenarioDef,
         });
 
         const activeRefPrompts = getActiveRefiningPromptTexts(root);
         setStep(`ИИ читает контекст (${messagesIncluded} сообщ.)...`);
 
         const isComicRun = actionKind === 'comic' || customButton?.buttonType === 'comic';
+        const isConceptRun = ['character', 'item', 'location', 'map'].includes(actionKind) || customButton?.buttonType === 'concept';
+        const effectiveConceptTextMode = conceptTextModeOverride || cfg.conceptTextMode || 'none';
         const autoPrevChatArt = (isComicRun && cfg.comicAutoContinuity !== false)
             ? findLatestChatArtForComicContinuity(mesId, root)
             : null;
@@ -935,15 +1081,29 @@ async function runSceneGeneration({
             ? Boolean(withStoryCaption)
             : (cfg.storyCaptionMode === 'on' || (cfg.storyCaptionMode === 'auto' && sceneScope === 'new_scene'));
 
+        const aspectInfoForAi = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+        const aiAllowedRatios = getRandomAspectPoolForSupported(aspectInfoForAi.supportedIds);
+        const rawReqAspect = cfg.imageAspectRatio || 'ai_auto';
+        const requestedAspectRatio = (rawReqAspect === 'ai_auto' || rawReqAspect === 'native')
+            ? rawReqAspect
+            : coerceAspectToSupported(rawReqAspect, aspectInfoForAi.supportedIds);
+        const liveUserName = String(ctx?.name1 || '').trim();
+        const liveCharName = String(startMeta.characterName || characterName || ctx?.name2 || '').trim();
+
         const task = buildInstantArtbookTask({
-            actionKind,
+            kind: actionKind,
             customButton,
             artCount: targetCount,
             sceneScope,
-            allowCharacters: effectiveAllowChars,
+            allowCharacters: effectiveCharsMode === 'auto' ? 'auto' : effectiveAllowChars,
+            requestedAspectRatio,
+            supportedAspectRatios: aiAllowedRatios,
+            charName: liveCharName,
+            userName: liveUserName,
             onArtLanguage: cfg.onArtLanguage || 'auto',
             customOnArtLanguage: cfg.customOnArtLanguage || '',
             conceptDensity: cfg.conceptDensity || 'max_almanac',
+            conceptTextMode: effectiveConceptTextMode,
             conceptCustomNote: cfg.conceptCustomNote || '',
             comicPreset: cfg.comicPreset || 'auto',
             comicDelivery: cfg.comicDelivery || 'single_page',
@@ -963,12 +1123,15 @@ async function runSceneGeneration({
                 system: task.system,
                 user: task.user,
                 presetCorrectionPrompt: task.presetCorrectionPrompt || '',
-                jsonSchema: effectiveTransport === 'json_schema' ? ARTBOOK_BATCH_JSON_SCHEMA : null,
+                jsonSchema: effectiveTransport === 'json_schema' ? buildArtbookBatchJsonSchema(aiAllowedRatios) : null,
                 transportMode: effectiveTransport,
                 reasoningEffortOverride: cfg.reasoningEffort || 'auto',
                 stripActiveCharFromPreset: false,
                 hideCharDefinitions: effectiveHideDefs,
-                hideWorldInfo: Boolean(cfg.hideWorldInfo),
+                hideWorldInfo: hideLorebooksDef,
+                hideUserDef,
+                hideCharOnlyDef,
+                hideScenarioDef,
                 stream: false,
                 signal: abortCtrl.signal,
             });
@@ -1016,9 +1179,17 @@ async function runSceneGeneration({
             kind: customButton ? `custom:${customButton.id}` : actionKind,
             allowCharacters: effectiveAllowChars,
             isComic: isComicRun,
+            isTextless: Boolean(
+                task.isArtPlusStory
+                || actionKind === 'scene'
+                || customButton?.buttonType === 'scene'
+                || (isConceptRun && effectiveConceptTextMode === 'none')
+                || cfg.onArtLanguage === 'none'
+            ),
             isArtPlusStory: Boolean(task.isArtPlusStory),
             autoPrevChatArt,
             sceneScope,
+            requestedAspectRatio,
             title: batch.overall_title || (customButton ? customButton.name : 'Арт сцены'),
             hiddenDescription: batch.hidden_description || refinement || '',
             contextMode: initialCtxMode,
@@ -1027,11 +1198,15 @@ async function runSceneGeneration({
                 caption: item.caption || batch.overall_title,
                 storyCaption: item.story_caption || '',
                 prompt: item.visual_prompt,
+                charsInFrame: !effectiveAllowChars ? 'none' : (item.characters_in_frame || 'auto'),
+                aspectRatio: item.aspect_ratio || '',
+                resolvedAspect: '',
                 matchContext: slimStoredMatchHint,
                 error: '',
             })),
         };
 
+        saveRefinementDraft(mesId, '');
         msg.extra.pocket_artbook.groups.push(groupRecord);
         msg.extra.pocket_artbook.activeIndex = msg.extra.pocket_artbook.groups.length - 1;
         await saveChatIfSameSession(startMeta.chatId);
@@ -1062,6 +1237,10 @@ async function runSceneGeneration({
             consumePinnedContextArtsAfterSuccessfulBatch(root);
         }
     } catch (err) {
+        if (restoreSnapshot.refinement) {
+            runtime.openPopoverMesId = mesId;
+            runtime.pendingAction = restoreSnapshot;
+        }
         if (!abortCtrl.signal.aborted) {
             runtime.errorByMesId.set(mesId, String(err?.message || err || 'Ошибка сборки промпта'));
         }
@@ -1314,77 +1493,138 @@ function mountSingleBotMessage(mesEl) {
                 ${!pending ? buildCategorizedPopoverSectionsHtml(root) : `
                     <div class="pa-refine-box">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                            <strong style="font-size:12.5px;color:var(--ps-accent)">${esc(pending.label)} · ${curCount} шт.</strong>
+                            <strong style="font-size:15px;color:var(--ps-accent)">${esc(pending.label)} · ${curCount} шт.</strong>
                             <button type="button" class="pa-mini-btn" data-pa="back-grid">${ICONS.left}<span>Назад</span></button>
                         </div>
 
-                        <div class="ps-seg ps-seg-2">
-                            <button type="button" class="ps-seg-btn ${pending.sceneScope !== 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="from_scene">Из сцены</button>
-                            <button type="button" class="ps-seg-btn ${pending.sceneScope === 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="new_scene">Развитие сюжета</button>
+                        <div class="ps-seg ps-seg-3">
+                            <button type="button" class="ps-seg-btn ${(pending.charsMode || 'auto') === 'auto' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="auto">Авто (решает ИИ)</button>
+                            <button type="button" class="ps-seg-btn ${pending.charsMode === 'yes' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="yes">Есть герои</button>
+                            <button type="button" class="ps-seg-btn ${pending.charsMode === 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="no">Без героев</button>
                         </div>
+
+                        ${(() => {
+                            const useNativeSdPop = isNativeStSdActive(cfg.imageSource || 'auto');
+                            const popBuckets = listImageExtensionBuckets();
+                            const popBucket = popBuckets.find((b) => (cfg.imageSource === 'auto' || cfg.imageSource === 'iig') ? b.enabled : b.key === cfg.imageSource) || popBuckets[0] || null;
+                            const popProfiles = Array.isArray(popBucket?.profiles) ? popBucket.profiles : [];
+                            const validProfId = (cfg.imageProfileId && popProfiles.some((p) => p.id === cfg.imageProfileId)) ? cfg.imageProfileId : '';
+                            const popAspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', validProfId);
+                            const popAiPool = getRandomAspectPoolForSupported(popAspectInfo.supportedIds);
+                            const rawAsp = cfg.imageAspectRatio || 'ai_auto';
+                            const curAsp = (rawAsp === 'ai_auto' || rawAsp === 'native')
+                                ? rawAsp
+                                : coerceAspectToSupported(rawAsp, popAspectInfo.supportedIds);
+                            const aspOptionsHtml = (Array.isArray(popAspectInfo.options) && popAspectInfo.options.length > 0)
+                                ? popAspectInfo.options.map((opt) => `<option value="${esc(opt.id)}" ${curAsp === opt.id ? 'selected' : ''}>Формат: ${esc(opt.studioLabelRu || opt.label || opt.id)}</option>`).join('')
+                                : popAspectInfo.supportedIds.map((id) => `<option value="${esc(id)}" ${curAsp === id ? 'selected' : ''}>Формат: ${esc(id)}</option>`).join('');
+                            const aspSelectHtml = `
+                                <select class="ps-select" data-pa-pop-aspect="1" title="Разрешение / формат кадра">
+                                    <option value="ai_auto" ${curAsp === 'ai_auto' ? 'selected' : ''}>Формат: Авто (выберет ИИ · ${esc(popAiPool.length)} форм.)</option>
+                                    <option value="native" ${curAsp === 'native' ? 'selected' : ''}>Формат: ${esc(popAspectInfo.studioNativeLabelRu || `Как в профиле (${popAspectInfo.inheritedSummaryRu || '1:1'})`)}</option>
+                                    ${aspOptionsHtml}
+                                </select>
+                            `;
+                            if (useNativeSdPop) return aspSelectHtml;
+                            const popStyles = Array.isArray(popBucket?.styles) ? popBucket.styles : [];
+                            const profSelectHtml = popProfiles.length > 0 ? `
+                                <select class="ps-select" data-pa-pop-profile="1" title="Профиль / модель генератора из SillyImages">
+                                    <option value="" ${!validProfId ? 'selected' : ''}>Модель SI: Активная (${esc(popBucket?.activeProfileName || popBucket?.model || 'SillyImages')})</option>
+                                    ${popProfiles.map((p) => `<option value="${esc(p.id)}" ${validProfId === p.id ? 'selected' : ''}>Модель SI: ${esc(p.name || p.apiType)}${p.model ? ` · ${esc(p.model)}` : ''}</option>`).join('')}
+                                </select>
+                            ` : '';
+                            const actStyleLbl = popBucket?.activeStyleName ? ` (${popBucket.activeStyleName})` : '';
+                            const styleSelectHtml = (popBucket && popStyles.length > 0) ? `
+                                <select class="ps-select" data-pa-pop-style="1" title="Стиль рисовки из SillyImages">
+                                    <option value="" ${!cfg.imageStyleId ? 'selected' : ''}>Стиль: Активный${esc(actStyleLbl)}</option>
+                                    <option value="__none__" ${cfg.imageStyleId === '__none__' ? 'selected' : ''}>Стиль: Без стиля</option>
+                                    ${popStyles.map((s) => `<option value="${esc(s.id)}" ${cfg.imageStyleId === s.id ? 'selected' : ''}>Стиль: ${esc(s.name)}</option>`).join('')}
+                                </select>
+                            ` : '';
+                            return `
+                                <div style="display:flex;flex-direction:column;gap:8px">
+                                    ${profSelectHtml}
+                                    ${styleSelectHtml}
+                                    ${aspSelectHtml}
+                                </div>
+                            `;
+                        })()}
 
                         ${(pending.kind === 'comic' || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'comic')) ? `
-                            <select class="ps-select" data-pa-comic-deliv="1">
-                                ${COMIC_DELIVERY_OPTIONS.map((cd) => `
-                                    <option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>
-                                `).join('')}
-                            </select>
-                            <select class="ps-select" data-pa-comic-preset="1">
-                                ${COMIC_PRESET_OPTIONS.map((cp) => `
-                                    <option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>${esc(cp.label)}</option>
-                                `).join('')}
-                            </select>
-                            ${(cfg.comicDelivery || 'single_page') !== 'art_plus_story' ? `
+                            <div style="display:flex;flex-direction:column;gap:8px">
+                                <select class="ps-select" data-pa-comic-preset="1">
+                                    ${COMIC_PRESET_OPTIONS.map((cp) => `
+                                        <option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>${esc(cp.label)}</option>
+                                    `).join('')}
+                                </select>
+                                <select class="ps-select" data-pa-comic-deliv="1">
+                                    ${COMIC_DELIVERY_OPTIONS.map((cd) => `
+                                        <option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>
+                                    `).join('')}
+                                </select>
+                            </div>
+                        ` : (['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'concept')) ? `
+                            <div style="display:flex;flex-direction:column;gap:8px">
+                                <select class="ps-select" data-pa-concept-density="1" title="Уровень проработки концепт-арта">
+                                    <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Богатая мозаика</option>
+                                    <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Средний лист</option>
+                                    <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Крупный фокус</option>
+                                </select>
                                 <div class="ps-seg ps-seg-2">
-                                    <button type="button" class="ps-seg-btn ${!pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="0">Только арт</button>
-                                    <button type="button" class="ps-seg-btn ${pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="1">Арт + рассказ</button>
+                                    ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
+                                        <button type="button" class="ps-seg-btn ${(pending.conceptTextMode || cfg.conceptTextMode || 'none') === ct.id ? 'ps-on' : ''}" data-pa="set-pop-ctxt" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
+                                    `).join('')}
                                 </div>
-                            ` : ''}
-                        ` : `
-                            <div class="ps-seg ps-seg-2">
-                                <button type="button" class="ps-seg-btn ${!pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="0">Только арт</button>
-                                <button type="button" class="ps-seg-btn ${pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="1">Арт + рассказ</button>
                             </div>
-                        `}
+                        ` : ''}
 
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-                            <span class="pa-pop-lbl">Сообщений чата:</span>
-                            <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
-                                ${[1, 3, 5, 10, 0].map((n) => `
-                                    <button type="button" class="pa-count-btn ${curMsgCnt === n ? 'pa-on' : ''}" data-pa="set-pop-mcnt" data-n="${n}">${n === 0 ? 'Все' : n}</button>
-                                `).join('')}
-                                <input type="number" min="1" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="Свое" style="width:62px !important;height:26px !important;padding:0 6px !important;font-size:11.8px !important;text-align:center" title="Введите любое число сообщений (1-500)" />
-                            </div>
-                        </div>
-
-                        <textarea class="pa-idea-ta" id="pa-ref-ta-${mesId}" placeholder="${pending.kind === 'idea' ? 'Напиши свою идею для арта...' : 'Уточнение по желанию или оставь пустым...'}">${esc(pending.refinement || '')}</textarea>
+                        <textarea class="pa-idea-ta" id="pa-ref-ta-${mesId}" placeholder="${pending.kind === 'idea' ? 'Напиши свою идею для арта...' : 'Уточнение к арту (необязательно — можно оставить пустым)...'}">${esc(pending.refinement || '')}</textarea>
 
                         <button type="button" class="pa-go-btn" data-pa="confirm-run">
-                            ${ICONS.spark}<span>Создать арт</span>
+                            ${ICONS.spark}<span>Нарисовать</span>
                         </button>
+
+                        <details class="pa-mini-addon" ${runtime.addonOpenMesId === mesId ? 'open' : ''}>
+                            <summary>
+                                <span>Дополнительно (сюжет, история, уточнялки)</span>
+                                <span class="pa-addon-dot">${activeRefCount > 0 ? `уточнялок: ${activeRefCount}` : `${curMsgCnt === 0 ? 'все' : curMsgCnt} сообщ.`}</span>
+                            </summary>
+                            <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:7px">
+                                <div class="ps-seg ps-seg-2" style="width:100%">
+                                    <button type="button" class="ps-seg-btn ${pending.sceneScope !== 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="from_scene">Из текущей сцены</button>
+                                    <button type="button" class="ps-seg-btn ${pending.sceneScope === 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="new_scene">Развитие сюжета</button>
+                                </div>
+                                ${((pending.kind === 'comic' || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'comic')) && (cfg.comicDelivery || 'single_page') === 'art_plus_story') ? '' : `
+                                    <div class="ps-seg ps-seg-2" style="width:100%">
+                                        <button type="button" class="ps-seg-btn ${!pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="0">Только арт</button>
+                                        <button type="button" class="ps-seg-btn ${pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="1">Арт + рассказ под ним</button>
+                                    </div>
+                                `}
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
+                                    <span class="pa-pop-lbl">Сообщений чата:</span>
+                                    <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
+                                        ${[1, 3, 5, 10, 0].map((n) => `
+                                            <button type="button" class="pa-count-btn ${curMsgCnt === n ? 'pa-on' : ''}" data-pa="set-pop-mcnt" data-n="${n}">${n === 0 ? 'Все' : n}</button>
+                                        `).join('')}
+                                        <input type="number" min="1" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="Свое" style="width:58px !important;height:26px !important;padding:0 6px !important;font-size:11.6px !important;text-align:center" />
+                                    </div>
+                                </div>
+                                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;width:100%">
+                                    ${visibleRefs.map((rp) => {
+                                        const on = isRefiningPromptActive(rp);
+                                        const tag = rp.scope === 'chat' ? ' [Чат]' : '';
+                                        return `
+                                            <button type="button" class="pa-ref-pill ${on ? 'pa-on' : ''}" data-pa="toggle-ref-prompt" data-rpid="${esc(rp.id)}">
+                                                <span>${esc(rp.name + tag)}</span>
+                                            </button>
+                                        `;
+                                    }).join('')}
+                                    <button type="button" class="pa-mini-btn" data-pa="open-ref-manager">${ICONS.pen}<span>Промпты уточнения</span></button>
+                                </div>
+                            </div>
+                        </details>
                     </div>
                 `}
-
-                <details class="pa-mini-addon" ${runtime.addonOpenMesId === mesId ? 'open' : ''}>
-                    <summary>
-                        <span>Промпты уточнения</span>
-                        <span class="pa-addon-dot">${activeRefCount > 0 ? `активно: ${activeRefCount}` : ''}</span>
-                    </summary>
-                    <div class="pa-mini-addon-body">
-                        ${visibleRefs.length === 0 ? `
-                            <span style="font-size:11.3px;color:var(--ps-muted)">Создайте свои промпты уточнения в Волшебной палочке</span>
-                        ` : visibleRefs.map((rp) => {
-                            const on = isRefiningPromptActive(rp);
-                            const tag = rp.scope === 'chat' ? ' [Чат]' : '';
-                            return `
-                                <button type="button" class="pa-ref-pill ${on ? 'pa-on' : ''}" data-pa="toggle-ref-prompt" data-rpid="${esc(rp.id)}">
-                                    <span>${esc(rp.name + tag)}</span>
-                                </button>
-                            `;
-                        }).join('')}
-                        <button type="button" class="pa-mini-btn" data-pa="open-ref-manager" title="Управление промптами уточнения">${ICONS.pen}<span>Настроить</span></button>
-                    </div>
-                </details>
             </div>
         ` : ''}
 
@@ -1493,17 +1733,46 @@ function mountSingleBotMessage(mesEl) {
                                 </div>
                             `;
                         }
+                        const totalImgs = (activeGroup.images || []).length;
+                        const frameAspectBadge = im.resolvedAspect || im.aspectRatio || '';
+                        const frameNoPeople = activeGroup.allowCharacters === false || im.charsInFrame === 'none';
+                        const remUses = activePin ? Number(activePin.remainingUses) : 0;
+                        const timerStatusText = !activePin
+                            ? 'Фото для след. артов: Не отправляется'
+                            : (remUses === -1
+                                ? 'Отправится в след. арты: Постоянно'
+                                : `Отправится в след. арты: остался ${remUses} ${remUses === 1 ? 'раз' : (remUses < 5 ? 'раза' : 'раз')}`);
+
                         return `
                             <div class="pa-slot-wrap">
-                                <div class="pa-slot-top-fabs">
-                                    ${activeGroup.allowCharacters !== false ? `<button type="button" class="pa-slot-regen-fab" style="${activePin ? 'border-color:#78c498;color:#98e8b8' : ''}" data-pa="toggle-pin-slot" data-sidx="${sIdx}">${esc(pinLabel)}</button>` : ''}
-                                    <button type="button" class="pa-slot-regen-fab" data-pa="edit-slot-prm" data-sidx="${sIdx}" title="Посмотреть или изменить английский промпт кадра">${ICONS.pen}</button>
-                                    <button type="button" class="pa-slot-regen-fab" data-pa="toggle-ai-slot" data-sidx="${sIdx}" title="Правка кадра с помощью ИИ">${ICONS.spark}<span>ИИ</span></button>
-                                    <button type="button" class="pa-slot-regen-fab" data-pa="regen-slot" data-sidx="${sIdx}" title="Перерисовать этот кадр">${ICONS.refresh}</button>
-                                </div>
                                 <img src="${esc(im.url)}" data-pa-zoom="${esc(im.url)}" data-pa-ztitle="${esc(im.caption || activeGroup.title)}" alt="${esc(im.caption || '')}" loading="lazy" />
                                 ${storyCapHtml}
-                                ${pinMenuHtml}
+                                <div class="pa-slot-underbar">
+                                    <div class="pa-slot-meta">
+                                        <span>${totalImgs > 1 ? `Кадр ${sIdx + 1} из ${totalImgs}` : esc(im.caption || 'Иллюстрация')}</span>
+                                        ${frameAspectBadge ? `<span class="pa-scope-tag" style="margin:0">${esc(frameAspectBadge)}</span>` : ''}
+                                        ${frameNoPeople ? `<span class="pa-scope-tag" style="margin:0">Без героев</span>` : ''}
+                                    </div>
+                                    <div class="pa-slot-actions">
+                                        <button type="button" class="pa-mini-btn" data-pa="toggle-ai-slot" data-sidx="${sIdx}">${ICONS.spark}<span>Правка с ИИ</span></button>
+                                        <button type="button" class="pa-mini-btn" data-pa="edit-slot-prm" data-sidx="${sIdx}">${ICONS.pen}<span>Промпт</span></button>
+                                        <button type="button" class="pa-mini-btn" data-pa="regen-slot" data-sidx="${sIdx}" title="Перерисовать кадр">${ICONS.refresh}</button>
+                                    </div>
+                                </div>
+                                ${!frameNoPeople ? `
+                                    <div class="pa-slot-timer-row ${activePin ? 'pa-timer-active' : ''}">
+                                        <span class="pa-slot-timer-lbl">${esc(timerStatusText)}</span>
+                                        <select class="pa-wand-style-sel" data-pa-pin-sel="${sIdx}" style="max-width:176px">
+                                            <option value="0" ${!activePin ? 'selected' : ''}>Не отправлять (выкл.)</option>
+                                            ${(activePin && remUses > 0 && ![1, 2, 3, 5].includes(remUses)) ? `<option value="${remUses}" selected>Таймер: осталось ${remUses} раза</option>` : ''}
+                                            <option value="1" ${remUses === 1 ? 'selected' : ''}>${remUses === 1 ? 'Таймер: остался 1 раз' : 'На 1 след. арт (1 раз)'}</option>
+                                            <option value="2" ${remUses === 2 ? 'selected' : ''}>${remUses === 2 ? 'Таймер: осталось 2 раза' : 'На 2 след. арта (2 раза)'}</option>
+                                            <option value="3" ${remUses === 3 ? 'selected' : ''}>${remUses === 3 ? 'Таймер: осталось 3 раза' : 'На 3 след. арта (3 раза)'}</option>
+                                            <option value="5" ${remUses === 5 ? 'selected' : ''}>${remUses === 5 ? 'Таймер: осталось 5 раз' : 'На 5 след. артов (5 раз)'}</option>
+                                            <option value="-1" ${remUses === -1 ? 'selected' : ''}>Постоянно в этом чате</option>
+                                        </select>
+                                    </div>
+                                ` : ''}
                                 ${manualPromptDrawerHtml}
                                 ${aiDrawerHtml}
                             </div>
@@ -1512,12 +1781,12 @@ function mountSingleBotMessage(mesEl) {
                 </div>
 
                 <div class="pa-chat-foot-bar">
-                    <span>В чате: <strong style="color:var(--ps-text)">${esc(CTX_MODE_LABELS[activeGroup.contextMode === 'text' ? 'text_only' : (activeGroup.contextMode || 'none')])}</strong></span>
-                    <select class="pa-wand-style-sel" data-pa-ctx-sel="1" style="max-width:172px">
-                        <option value="none" ${(activeGroup.contextMode || 'none') === 'none' ? 'selected' : ''}>4. Ничего (0 ток.)</option>
-                        <option value="art_only" ${activeGroup.contextMode === 'art_only' ? 'selected' : ''}>1. Только Арт в чат</option>
-                        <option value="text_only" ${(activeGroup.contextMode === 'text_only' || activeGroup.contextMode === 'text') ? 'selected' : ''}>2. Скрытое описание</option>
-                        <option value="both" ${activeGroup.contextMode === 'both' ? 'selected' : ''}>3. Арт + описание</option>
+                    <span>Для Бота в чате:</span>
+                    <select class="pa-wand-style-sel" data-pa-ctx-sel="1" style="max-width:215px">
+                        <option value="none" ${(activeGroup.contextMode || 'none') === 'none' ? 'selected' : ''}>Скрыто от Бота (0 токенов)</option>
+                        <option value="text_only" ${(activeGroup.contextMode === 'text_only' || activeGroup.contextMode === 'text') ? 'selected' : ''}>Бот знает описание и реплики</option>
+                        <option value="art_only" ${activeGroup.contextMode === 'art_only' ? 'selected' : ''}>Бот видит само фото</option>
+                        <option value="both" ${activeGroup.contextMode === 'both' ? 'selected' : ''}>Бот видит фото + описание</option>
                     </select>
                 </div>
             </div>
@@ -1541,7 +1810,7 @@ function mountSingleBotMessage(mesEl) {
     }
 
     const refTa = host.querySelector(`#pa-ref-ta-${mesId}`);
-    if (refTa && pending) refTa.addEventListener('input', () => { pending.refinement = refTa.value; });
+    if (refTa && pending) refTa.addEventListener('input', () => { pending.refinement = refTa.value; saveRefinementDraft(mesId, refTa.value); });
 
     const customMcntIn = host.querySelector('[data-pa-custom-mcnt]');
     if (customMcntIn && pending) {
@@ -1560,10 +1829,69 @@ function mountSingleBotMessage(mesEl) {
         });
     }
 
+    const popProfileSel = host.querySelector('[data-pa-pop-profile]');
+    if (popProfileSel) {
+        popProfileSel.addEventListener('click', (e) => e.stopPropagation());
+        popProfileSel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            cfg.imageProfileId = popProfileSel.value;
+            const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+            if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
+                cfg.imageAspectRatio = coerceAspectToSupported(cfg.imageAspectRatio, nextInfo.supportedIds);
+            }
+            saveRootConfig();
+            mountSingleBotMessage(mesEl);
+            if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+        });
+    }
+    const popStyleSel = host.querySelector('[data-pa-pop-style]');
+    if (popStyleSel) {
+        popStyleSel.addEventListener('click', (e) => e.stopPropagation());
+        popStyleSel.addEventListener('change', (e) => { e.stopPropagation(); cfg.imageStyleId = popStyleSel.value; saveRootConfig(); });
+    }
+    const popAspectSel = host.querySelector('[data-pa-pop-aspect]');
+    if (popAspectSel) {
+        popAspectSel.addEventListener('click', (e) => e.stopPropagation());
+        popAspectSel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            cfg.imageAspectRatio = popAspectSel.value;
+            saveRootConfig();
+            if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+        });
+    }
+    host.querySelectorAll('select[data-pa-pin-sel]').forEach((pinSel) => {
+        pinSel.addEventListener('click', (e) => e.stopPropagation());
+        pinSel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            if (!activeGroup) return;
+            const sIdx = Number(pinSel.dataset.paPinSel);
+            const cnt = Number(pinSel.value);
+            const imgObj = activeGroup.images?.[sIdx];
+            if (!imgObj?.url) return;
+            const meta = getActiveSessionMeta();
+            root.pinnedContextArts = (root.pinnedContextArts || []).filter((p) => p.url !== imgObj.url);
+            if (cnt !== 0) {
+                root.pinnedContextArts.push({
+                    id: `pin_${Date.now()}`,
+                    chatId: meta.chatId,
+                    url: imgObj.url,
+                    title: imgObj.caption || activeGroup.title || 'Арт сцены',
+                    remainingUses: cnt,
+                });
+            }
+            saveRootConfig();
+            renderAllChatMessages();
+        });
+    });
     const comicDelivSel = host.querySelector('[data-pa-comic-deliv]');
     if (comicDelivSel) {
         comicDelivSel.addEventListener('click', (e) => e.stopPropagation());
         comicDelivSel.addEventListener('change', (e) => { e.stopPropagation(); cfg.comicDelivery = comicDelivSel.value; saveRootConfig(); mountSingleBotMessage(mesEl); });
+    }
+    const conceptDensSel = host.querySelector('[data-pa-concept-density]');
+    if (conceptDensSel) {
+        conceptDensSel.addEventListener('click', (e) => e.stopPropagation());
+        conceptDensSel.addEventListener('change', (e) => { e.stopPropagation(); cfg.conceptDensity = conceptDensSel.value; saveRootConfig(); });
     }
     const comicPresSel = host.querySelector('[data-pa-comic-preset]');
     if (comicPresSel) {
@@ -1605,27 +1933,47 @@ function mountSingleBotMessage(mesEl) {
             } else if (act === 'pick') {
                 const kind = btn.dataset.kind;
                 const lbl = btn.dataset.lbl;
-                const allowChars = btn.dataset.chars !== '0';
+                const defaultCharsMode = btn.dataset.chars === '0' ? 'no' : 'auto';
                 const initStory = cfg.storyCaptionMode === 'on';
-                if (cfg.skipRefinementStep && kind !== 'idea') {
-                    await runSceneGeneration({ mesId, actionKind: kind, allowCharacters: allowChars, sceneScope: 'from_scene', withStoryCaption: initStory, refinement: '' });
-                } else {
-                    runtime.pendingAction = { mesId, kind, customBtnId: '', label: lbl, allowCharacters: allowChars, sceneScope: 'from_scene', withStory: initStory, storyTouched: false, messageCount: cfg.messageCount ?? 5, refinement: '' };
-                    mountSingleBotMessage(mesEl);
-                    host.querySelector(`#pa-ref-ta-${mesId}`)?.focus();
-                }
+                runtime.pendingAction = {
+                    mesId,
+                    kind,
+                    customBtnId: '',
+                    label: lbl,
+                    charsMode: defaultCharsMode,
+                    sceneScope: 'from_scene',
+                    withStory: initStory,
+                    storyTouched: false,
+                    conceptTextMode: cfg.conceptTextMode || 'none',
+                    messageCount: cfg.messageCount ?? 5,
+                    refinement: readSavedRefinementDraft(mesId),
+                };
+                mountSingleBotMessage(mesEl);
             } else if (act === 'pick-custom') {
                 const cb = root.customButtons.find((x) => x.id === btn.dataset.cbid);
                 if (!cb) return;
                 const initScope = cb.defaultScope || 'from_scene';
                 const initStory = cfg.storyCaptionMode === 'on' || (cfg.storyCaptionMode === 'auto' && initScope === 'new_scene');
-                if (cfg.skipRefinementStep) {
-                    await runSceneGeneration({ mesId, actionKind: 'custom', customButton: cb, allowCharacters: cb.allowCharacters !== false, sceneScope: initScope, withStoryCaption: initStory, refinement: '' });
-                } else {
-                    runtime.pendingAction = { mesId, kind: 'custom', customBtnId: cb.id, label: cb.name, allowCharacters: cb.allowCharacters !== false, sceneScope: initScope, withStory: initStory, storyTouched: false, messageCount: cfg.messageCount ?? 5, refinement: '' };
-                    mountSingleBotMessage(mesEl);
-                    host.querySelector(`#pa-ref-ta-${mesId}`)?.focus();
-                }
+                const cbCharsMode = cb.charsMode || (cb.allowCharacters === false ? 'no' : 'auto');
+                runtime.pendingAction = {
+                    mesId,
+                    kind: 'custom',
+                    customBtnId: cb.id,
+                    label: cb.name,
+                    charsMode: cbCharsMode,
+                    sceneScope: initScope,
+                    withStory: initStory,
+                    storyTouched: false,
+                    conceptTextMode: cfg.conceptTextMode || 'none',
+                    messageCount: cfg.messageCount ?? 5,
+                    refinement: readSavedRefinementDraft(mesId),
+                };
+                mountSingleBotMessage(mesEl);
+            } else if (act === 'set-pop-chars' && pending) {
+                const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
+                if (ta) pending.refinement = ta.value;
+                pending.charsMode = btn.dataset.cm || 'auto';
+                mountSingleBotMessage(mesEl);
             } else if (act === 'back-grid') {
                 runtime.pendingAction = null;
                 mountSingleBotMessage(mesEl);
@@ -1636,6 +1984,13 @@ function mountSingleBotMessage(mesEl) {
                 if (!pending.storyTouched && cfg.storyCaptionMode === 'auto') {
                     pending.withStory = btn.dataset.sc === 'new_scene';
                 }
+                mountSingleBotMessage(mesEl);
+            } else if (act === 'set-pop-ctxt' && pending) {
+                const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
+                if (ta) pending.refinement = ta.value;
+                pending.conceptTextMode = btn.dataset.val || 'none';
+                cfg.conceptTextMode = pending.conceptTextMode;
+                saveRootConfig();
                 mountSingleBotMessage(mesEl);
             } else if (act === 'set-story' && pending) {
                 const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
@@ -1648,13 +2003,15 @@ function mountSingleBotMessage(mesEl) {
                 const refTxt = String(ta ? ta.value : pending.refinement || '').trim();
                 if (pending.kind === 'idea' && !refTxt) { ta?.focus(); return; }
                 const cb = pending.customBtnId ? root.customButtons.find((x) => x.id === pending.customBtnId) : null;
+                const chosenChars = pending.charsMode === 'no' ? false : (pending.charsMode === 'yes' ? true : 'auto');
                 await runSceneGeneration({
                     mesId,
                     actionKind: pending.kind,
                     customButton: cb,
-                    allowCharacters: pending.allowCharacters,
+                    allowCharacters: chosenChars,
                     sceneScope: pending.sceneScope || 'from_scene',
                     withStoryCaption: Boolean(pending.withStory),
+                    conceptTextModeOverride: pending.conceptTextMode,
                     messageCountOverride: pending.messageCount,
                     refinement: refTxt,
                 });
@@ -1671,6 +2028,8 @@ function mountSingleBotMessage(mesEl) {
                 openMainArtbookDialog({ bottomTab: 'home', subScreen: 'refining' });
             } else if (act === 'abort') {
                 busy?.abortCtrl?.abort();
+                const savedTxt = readSavedRefinementDraft(mesId);
+                if (savedTxt) { runtime.openPopoverMesId = mesId; runtime.pendingAction = { mesId, kind: 'scene', customBtnId: '', label: 'Арт', charsMode: 'auto', sceneScope: 'from_scene', withStory: false, storyTouched: false, conceptTextMode: cfg.conceptTextMode || 'none', messageCount: cfg.messageCount ?? 5, refinement: savedTxt }; }
                 runtime.busyByMesId.delete(mesId);
                 mountSingleBotMessage(mesEl);
             } else if (act === 'hide-err') {
@@ -1841,40 +2200,41 @@ export async function openMainArtbookDialog({ bottomTab = 'home', subScreen = ''
     if (!settingsDlg.open) settingsDlg.showModal();
 }
 
+function renderHelpBtn(root, id) {
+    if (root.showHelpButtons === false) return '';
+    const on = runtime.openHelpId === id;
+    return `<button type="button" class="pa-q-btn ${on ? 'pa-on' : ''}" data-ps="toggle-help" data-hid="${id}" title="Подсказка">${ICONS.help}</button>`;
+}
+
+function renderHelpBox(root, id, text) {
+    if (root.showHelpButtons === false || runtime.openHelpId !== id) return '';
+    return `<div class="pa-q-box">${esc(text)}</div>`;
+}
+
 function renderHomeDashboardHtml(root, profInfo) {
     const { cfg } = profInfo;
     const autoSummary = resolveAutoImageSourceSummary(cfg.imageSource, cfg.imageProfileId);
     const activeRefsCount = getActiveRefiningPromptTexts(root).length;
-    const langMap = { auto: 'Текст: Авто', ru: 'Текст: Русский', en: 'Текст: English', custom: 'Текст: Свой', none: 'Без букв' };
-    const densityMap = { max_almanac: 'Богатый альманах', balanced: 'Средний', focused: 'Крупный фокус' };
-    const delivLbl = cfg.comicDelivery === 'art_plus_story' ? 'Чистые кадры + рассказ' : 'С облачками';
-    const defsSummary = (cfg.hideCharDefinitions || cfg.hideWorldInfo)
-        ? [cfg.hideCharDefinitions ? 'без опред.' : '', cfg.hideWorldInfo ? 'без БД' : ''].filter(Boolean).join('/')
-        : 'БД включена';
+    const charOn = cfg.sendCharAvatar !== undefined ? Boolean(cfg.sendCharAvatar) : (cfg.sendCharAvatarMode !== 'off');
+    const userOn = cfg.sendUserAvatar !== undefined ? Boolean(cfg.sendUserAvatar) : (cfg.sendUserAvatarMode !== 'off');
+    const heroPhotosLbl = (charOn && userOn) ? 'Фото Чара + Персоны' : (charOn ? 'Фото Чара' : (userOn ? 'Фото Персоны' : 'Без фото героев'));
+    const sentCount = [cfg.sendUserDef !== false, cfg.sendCharDef !== false, cfg.sendScenarioDef !== false, cfg.sendLorebooksDef !== false].filter(Boolean).length;
 
     return `
-        <div class="ps-page-head">
-            <h1 class="ps-h1">Студия Артбука</h1>
-            <p class="ps-lead">Настройте подачу сцен, концепт-артов и комиксов — для текущего чата или в виде постоянного пресета.</p>
+        <div class="ps-page-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <h1 class="ps-h1" style="margin:0">Карманный Артбук</h1>
+            ${renderHelpBtn(root, 'home_intro')}
         </div>
+        ${renderHelpBox(root, 'home_intro', 'Текстовый ИИ пишет промпт по вашей сцене, а Арт-мастерская рисует иллюстрацию через SillyImages или SD Таверны. Подсказки-вопросики можно отключить в меню иконки палитры сверху.')}
 
         <div class="ps-group">
-            <div class="ps-group-label">1. Настройка перед стартом</div>
+            <div class="ps-group-label">1. Генерация</div>
             <div class="ps-list">
-                <button type="button" class="ps-row" data-ps="sub" data-sub="preset_mode">
-                    <div class="ps-row-ico">${ICONS.layers}</div>
-                    <div class="ps-row-text">
-                        <div class="ps-row-title">Режим настроек</div>
-                        <div class="ps-row-sub">${profInfo.mode === 'chat' ? 'Уникально для этого чата' : esc(profInfo.label)} · Пресетов: ${root.presets.length}</div>
-                    </div>
-                    <span class="ps-row-chev">${ICONS.right}</span>
-                </button>
-
                 <button type="button" class="ps-row" data-ps="sub" data-sub="transport">
                     <div class="ps-row-ico">${ICONS.sliders}</div>
                     <div class="ps-row-text">
-                        <div class="ps-row-title">Отправка ИИ, контекст чата и рассказы</div>
-                        <div class="ps-row-sub">${cfg.transportMode === 'json_schema' ? 'JSON Schema' : 'Через пресет'} · ${formatMessageCountLabel(cfg.messageCount)} · ${defsSummary} · ${langMap[cfg.onArtLanguage || 'auto']}</div>
+                        <div class="ps-row-title">Текстовый ИИ и контекст</div>
+                        <div class="ps-row-sub">${cfg.transportMode === 'json_schema' ? 'JSON Schema' : 'Через пресет'} · ${formatMessageCountLabel(cfg.messageCount)} · Данные: ${sentCount}/4</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -1883,7 +2243,7 @@ function renderHomeDashboardHtml(root, profInfo) {
                     <div class="ps-row-ico">${ICONS.brush}</div>
                     <div class="ps-row-text">
                         <div class="ps-row-title">Арт-мастерская</div>
-                        <div class="ps-row-sub">${esc(friendlySummaryLabel(autoSummary?.label))} · Рефы: ${cfg.imageRefMode === 'off' ? 'Выкл.' : (cfg.imageRefMode === 'auto_lorebook' ? 'Авто SI' : `Моя пачка: ${cfg.pickedRefUids.length}`)}</div>
+                        <div class="ps-row-sub">${esc(friendlySummaryLabel(autoSummary?.label))} · ${heroPhotosLbl}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -1891,8 +2251,8 @@ function renderHomeDashboardHtml(root, profInfo) {
                 <button type="button" class="ps-row" data-ps="sub" data-sub="formats">
                     <div class="ps-row-ico">${ICONS.comic}</div>
                     <div class="ps-row-text">
-                        <div class="ps-row-title">Подача Концепт-артов и Комиксов</div>
-                        <div class="ps-row-sub">Концепты: ${densityMap[cfg.conceptDensity || 'max_almanac']} · Комиксы: ${esc(getComicPresetLabelRu(cfg.comicPreset))} · ${delivLbl}</div>
+                        <div class="ps-row-title">Комиксы и Концепт-арты</div>
+                        <div class="ps-row-sub">Комиксы: ${esc(getComicPresetLabelRu(cfg.comicPreset))} · Концепты: ${({ max_almanac: 'Богатая мозаика', balanced: 'Средний лист', focused: 'Крупный фокус' }[cfg.conceptDensity || 'max_almanac'] || 'Богатая мозаика')}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -1900,13 +2260,13 @@ function renderHomeDashboardHtml(root, profInfo) {
         </div>
 
         <div class="ps-group">
-            <div class="ps-group-label">2. Мои кнопки и промпты уточнения</div>
+            <div class="ps-group-label">2. Кнопки и инструменты</div>
             <div class="ps-list">
                 <button type="button" class="ps-row" data-ps="sub" data-sub="buttons">
                     <div class="ps-row-ico">${ICONS.starFill}</div>
                     <div class="ps-row-text">
-                        <div class="ps-row-title">Кнопки и Категории меню «Арт»</div>
-                        <div class="ps-row-sub">Категорий: ${root.categories.length} · Моих кнопок: ${root.customButtons.length}</div>
+                        <div class="ps-row-title">Мои кнопки меню «Арт»</div>
+                        <div class="ps-row-sub">Кнопок: ${root.customButtons.length} · Категорий: ${root.categories.length}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -1915,30 +2275,16 @@ function renderHomeDashboardHtml(root, profInfo) {
                     <div class="ps-row-ico">${ICONS.spark}</div>
                     <div class="ps-row-text">
                         <div class="ps-row-title">Промпты уточнения</div>
-                        <div class="ps-row-sub">Активно: ${activeRefsCount} · Всего: ${root.refiningPrompts.length} · Высший приоритет</div>
+                        <div class="ps-row-sub">Всего: ${root.refiningPrompts.length} · Активно: ${activeRefsCount}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
-            </div>
-        </div>
 
-        <div class="ps-group">
-            <div class="ps-group-label">3. Инструменты и помощь</div>
-            <div class="ps-list">
                 <button type="button" class="ps-row" data-ps="sub" data-sub="inspector">
                     <div class="ps-row-ico">${ICONS.inspector}</div>
                     <div class="ps-row-text">
                         <div class="ps-row-title">Инспектор запросов</div>
-                        <div class="ps-row-sub">Проверить сработавшие референсы, стиль, контекст и ответ модели</div>
-                    </div>
-                    <span class="ps-row-chev">${ICONS.right}</span>
-                </button>
-
-                <button type="button" class="ps-row" data-ps="sub" data-sub="guide">
-                    <div class="ps-row-ico">${ICONS.help}</div>
-                    <div class="ps-row-text">
-                        <div class="ps-row-title">Руководство по расширению</div>
-                        <div class="ps-row-sub">База данных, категории, высший приоритет уточнений, миграция и память чата</div>
+                        <div class="ps-row-sub">Ушедшие фото, промпты и ответ модели</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -1999,89 +2345,104 @@ function renderSubScreenHtml(root, profInfo) {
         const curStoryMode = cfg.storyCaptionMode || 'off';
         const curMsgCnt = Number(cfg.messageCount ?? 5);
         const curEffort = cfg.reasoningEffort || 'auto';
+        const uOn = cfg.sendUserDef !== false;
+        const cOn = cfg.sendCharDef !== false;
+        const sOn = cfg.sendScenarioDef !== false;
+        const lOn = cfg.sendLorebooksDef !== false;
+        const sentCnt = [uOn, cOn, sOn, lOn].filter(Boolean).length;
+
         return `
-            ${backHeader('Отправка ИИ, контекст и рассказы')}
+            ${backHeader('Текстовый ИИ и контекст')}
             <div class="ps-card">
-                <div class="ps-card-title">Способ сборки промпта текстовым ИИ</div>
+                <div class="ps-card-title">
+                    <span>Способ отправки</span>
+                    ${renderHelpBtn(root, 'h_trans')}
+                </div>
+                ${renderHelpBox(root, 'h_trans', '«Через активный пресет» отправляет запрос легкими тегами [[PA_...]] через ваш РП-пресет Таверны (сторонние авто-арт блоки отключаются сами). «JSON Schema» отправляет прямой запрос без РП-пресета.')}
                 <div class="ps-seg ps-seg-2">
                     <button type="button" class="ps-seg-btn ${cfg.transportMode !== 'json_schema' ? 'ps-on' : ''}" data-ps="set-trans" data-val="prefill_user_msg">Через активный пресет</button>
                     <button type="button" class="ps-seg-btn ${cfg.transportMode === 'json_schema' ? 'ps-on' : ''}" data-ps="set-trans" data-val="json_schema">JSON Schema</button>
                 </div>
-                <div class="ps-sub">${cfg.transportMode === 'json_schema'
-                    ? 'Прямой системный запрос по JSON-схеме без РП-пресета.'
-                    : 'Запрос уходит через ваш активный РП-пресет легкими тегами [[PA_...]] (конфликтующие тоглы стороннего авто-арта автоматически отсекаются).'}</div>
 
                 <div class="ps-card-title" style="margin-top:4px">
-                    <span>Сколько сообщений чата отправлять ИИ</span>
-                    <span style="color:var(--ps-accent);font-size:12px" id="ps-mcnt-live-lbl">${formatMessageCountLabel(curMsgCnt)}</span>
+                    <span>Сообщений чата для ИИ</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px">
+                        <span style="color:var(--ps-accent);font-size:12px" id="ps-mcnt-live-lbl">${formatMessageCountLabel(curMsgCnt)}</span>
+                        ${renderHelpBtn(root, 'h_mcnt')}
+                    </span>
                 </div>
-                <div class="ps-chips">
-                    ${[1, 3, 5, 10, 15, 25, 50, 0].map((n) => `
-                        <button type="button" class="ps-chip ${curMsgCnt === n ? 'ps-on' : ''}" data-ps="set-mcnt" data-n="${n}">${n === 0 ? 'Все сообщ.' : n}</button>
-                    `).join('')}
-                </div>
-                <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;align-items:center">
-                    <span class="ps-sub">Или введите любое свое число сообщений (1–500):</span>
-                    <input type="number" min="1" max="500" class="ps-in" id="ps-mcnt-custom" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="Все" />
+                ${renderHelpBox(root, 'h_mcnt', 'Сколько последних сообщений чата прочитает Текстовый ИИ перед написанием промпта картинки. Можно выбрать кнопку или вписать число от 1 до 500.')}
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <div class="ps-chips" style="flex:1">
+                        ${[1, 3, 5, 10, 15, 25, 50, 0].map((n) => `
+                            <button type="button" class="ps-chip ${curMsgCnt === n ? 'ps-on' : ''}" data-ps="set-mcnt" data-n="${n}">${n === 0 ? 'Все' : n}</button>
+                        `).join('')}
+                    </div>
+                    <input type="number" min="1" max="500" class="ps-in" id="ps-mcnt-custom" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="1-500" style="width:76px !important" />
                 </div>
 
-                <div class="ps-card-title" style="margin-top:4px">Определения и База данных пресета</div>
-                <label class="ps-check-row">
-                    <input type="checkbox" id="ps-hide-defs-chk" ${cfg.hideCharDefinitions ? 'checked' : ''} />
-                    <div class="ps-check-txt">
-                        <span class="ps-check-title">Скрыть определения персонажей и Персоны ({{description}}, {{persona}})</span>
-                        <span class="ps-sub">По умолчанию выключено: внешность уходит штатно в графах Базы данных вашего пресета и не дублируется в истории чата. Включите галочку, если нужно скрыть анкеты героев.</span>
+                <details class="pa-mini-addon" style="margin-top:2px">
+                    <summary>
+                        <span>Отправлять данные ИИ</span>
+                        <span class="pa-addon-dot">${sentCnt} из 4</span>
+                    </summary>
+                    <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:6px">
+                        <label class="ps-check-row" style="padding:7px 9px">
+                            <input type="checkbox" id="ps-send-udef-chk" ${uOn ? 'checked' : ''} />
+                            <span class="ps-check-title">Текстовое определение {{user}}</span>
+                        </label>
+                        <label class="ps-check-row" style="padding:7px 9px">
+                            <input type="checkbox" id="ps-send-cdef-chk" ${cOn ? 'checked' : ''} />
+                            <span class="ps-check-title">Текстовое определение {{char}}</span>
+                        </label>
+                        <label class="ps-check-row" style="padding:7px 9px">
+                            <input type="checkbox" id="ps-send-sdef-chk" ${sOn ? 'checked' : ''} />
+                            <span class="ps-check-title">Текстовое определение Сценария</span>
+                        </label>
+                        <label class="ps-check-row" style="padding:7px 9px">
+                            <input type="checkbox" id="ps-send-ldef-chk" ${lOn ? 'checked' : ''} />
+                            <span class="ps-check-title">Информацию из Лорбуков</span>
+                        </label>
                     </div>
-                </label>
-                <label class="ps-check-row">
-                    <input type="checkbox" id="ps-hide-wi-chk" ${cfg.hideWorldInfo ? 'checked' : ''} />
-                    <div class="ps-check-txt">
-                        <span class="ps-check-title">Скрыть Лорбуки / Базу данных мира и Память ({{worldInfo}}, {{summary}})</span>
-                        <span class="ps-sub">По умолчанию выключено: ИИ видит активные Лорбуки мира. Включите галочку для экономии токенов.</span>
-                    </div>
-                </label>
+                </details>
 
                 <div class="ps-card-title" style="margin-top:4px">
                     <span>Уровень размышлений ИИ</span>
-                    <span class="ps-sub">Лучше Авто или ниже</span>
+                    ${renderHelpBtn(root, 'h_effort')}
                 </div>
+                ${renderHelpBox(root, 'h_effort', 'Глубина размышлений модели перед написанием арт-промпта. Рекомендуется «Авто» или ниже для экономии токенов.')}
                 <div class="ps-effort-grid">
                     ${REASONING_EFFORT_OPTIONS.map((opt) => `
                         <button type="button" class="ps-chip ${curEffort === opt.id ? 'ps-on' : ''}" data-ps="set-effort" data-ef="${opt.id}">${opt.label}</button>
                     `).join('')}
                 </div>
-
-                <div class="ps-sub" style="margin-top:2px">Окно уточнения перед созданием арта:</div>
-                <div class="ps-seg ps-seg-2">
-                    <button type="button" class="ps-seg-btn ${!cfg.skipRefinementStep ? 'ps-on' : ''}" data-ps="set-skip" data-val="0">Показывать</button>
-                    <button type="button" class="ps-seg-btn ${cfg.skipRefinementStep ? 'ps-on' : ''}" data-ps="set-skip" data-val="1">Сразу рисовать в 1 клик</button>
-                </div>
             </div>
 
             <div class="ps-card">
-                <div class="ps-card-title">Память чата, рассказы под артом и язык</div>
-                <div class="ps-sub">Что отправлять Боту в память чата:</div>
+                <div class="ps-card-title">
+                    <span>Память чата, рассказы и язык</span>
+                    ${renderHelpBtn(root, 'h_memlang')}
+                </div>
+                ${renderHelpBox(root, 'h_memlang', 'Настройка по умолчанию: что знает ролевой Бот о созданных артах, добавлять ли литературный рассказ под артом и на каком языке писать текст в облачках комиксов.')}
                 <select class="ps-select" id="ps-defctx-sel">
-                    <option value="auto" ${curDefCtx === 'auto' ? 'selected' : ''}>Авто: Из сцены — ничего (0 ток.), Развитие сюжета — текстовое описание</option>
-                    <option value="none" ${curDefCtx === 'none' ? 'selected' : ''}>Ничего не отправлять</option>
-                    <option value="text_only" ${curDefCtx === 'text_only' ? 'selected' : ''}>Только текстовое описание Арта</option>
-                    <option value="art_only" ${curDefCtx === 'art_only' ? 'selected' : ''}>Только сам Арт в чат</option>
-                    <option value="both" ${curDefCtx === 'both' ? 'selected' : ''}>Арт + текстовое описание</option>
+                    <option value="auto" ${curDefCtx === 'auto' ? 'selected' : ''}>Память Бота: Авто (Сцена — скрыто, Сюжет — текст)</option>
+                    <option value="none" ${curDefCtx === 'none' ? 'selected' : ''}>Память Бота: Скрыто от Бота (0 токенов)</option>
+                    <option value="text_only" ${curDefCtx === 'text_only' ? 'selected' : ''}>Память Бота: Описание и реплики</option>
+                    <option value="art_only" ${curDefCtx === 'art_only' ? 'selected' : ''}>Память Бота: Только фото</option>
+                    <option value="both" ${curDefCtx === 'both' ? 'selected' : ''}>Память Бота: Фото + описание</option>
                 </select>
 
-                <div class="ps-sub">Художественный рассказ или лор-описание под артом в чате по умолчанию:</div>
                 <div class="ps-seg ps-seg-3">
-                    <button type="button" class="ps-seg-btn ${curStoryMode === 'off' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="off">Выкл</button>
-                    <button type="button" class="ps-seg-btn ${curStoryMode === 'auto' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="auto">Авто на сюжете</button>
-                    <button type="button" class="ps-seg-btn ${curStoryMode === 'on' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="on">Всегда</button>
+                    <button type="button" class="ps-seg-btn ${curStoryMode === 'off' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="off">Без рассказа</button>
+                    <button type="button" class="ps-seg-btn ${curStoryMode === 'auto' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="auto">Рассказ на сюжете</button>
+                    <button type="button" class="ps-seg-btn ${curStoryMode === 'on' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="on">Всегда рассказ</button>
                 </div>
 
-                <div class="ps-sub">Язык текста, заголовков и реплик на самих Артах:</div>
                 <select class="ps-select" id="ps-artlang-sel">
-                    <option value="auto" ${(cfg.onArtLanguage || 'auto') === 'auto' ? 'selected' : ''}>Авто по языку чата</option>
-                    <option value="ru" ${cfg.onArtLanguage === 'ru' ? 'selected' : ''}>Русский</option>
-                    <option value="en" ${cfg.onArtLanguage === 'en' ? 'selected' : ''}>English</option>
-                    <option value="custom" ${cfg.onArtLanguage === 'custom' ? 'selected' : ''}>Свой язык...</option>
+                    <option value="auto" ${(cfg.onArtLanguage || 'auto') === 'auto' ? 'selected' : ''}>Язык текста на артах: Авто</option>
+                    <option value="ru" ${cfg.onArtLanguage === 'ru' ? 'selected' : ''}>Язык текста на артах: Русский</option>
+                    <option value="en" ${cfg.onArtLanguage === 'en' ? 'selected' : ''}>Язык текста на артах: English</option>
+                    <option value="custom" ${cfg.onArtLanguage === 'custom' ? 'selected' : ''}>Язык текста на артах: Свой...</option>
                     <option value="none" ${cfg.onArtLanguage === 'none' ? 'selected' : ''}>Без текста на артах</option>
                 </select>
                 ${cfg.onArtLanguage === 'custom' ? `<input type="text" class="ps-in" id="ps-artlang-custom" value="${esc(cfg.customOnArtLanguage || '')}" placeholder="Укажите язык..." />` : ''}
@@ -2092,155 +2453,186 @@ function renderSubScreenHtml(root, profInfo) {
     if (sub === 'art_workshop') {
         const buckets = listImageExtensionBuckets();
         const stSdInfo = detectNativeStSd();
-        const autoSummary = resolveAutoImageSourceSummary(cfg.imageSource || 'auto', cfg.imageProfileId);
         const usingNativeSd = isNativeStSdActive(cfg.imageSource || 'auto');
         const activeBucket = buckets.find((b) => (cfg.imageSource === 'auto' || cfg.imageSource === 'iig') ? b.enabled : b.key === cfg.imageSource) || buckets[0] || null;
-        const siCfg = activeBucket?.cfg || {};
-        const profiles = Array.isArray(siCfg.connectionProfiles) ? siCfg.connectionProfiles : [];
-        const styles = Array.isArray(siCfg.styles) ? siCfg.styles : [];
-        const negatives = Array.isArray(siCfg.negativePrompts) ? siCfg.negativePrompts : [];
-        const aspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource, cfg.imageProfileId);
+        const profiles = Array.isArray(activeBucket?.profiles) ? activeBucket.profiles : [];
+        const validProfileId = (cfg.imageProfileId && profiles.some((p) => p.id === cfg.imageProfileId)) ? cfg.imageProfileId : '';
+        const autoSummary = resolveAutoImageSourceSummary(cfg.imageSource || 'auto', validProfileId);
+        const styles = Array.isArray(activeBucket?.styles) ? activeBucket.styles : [];
+        const negatives = Array.isArray(activeBucket?.negativePrompts) ? activeBucket.negativePrompts : [];
+        const aspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource, validProfileId);
+        const aiPool = getRandomAspectPoolForSupported(aspectInfo.supportedIds);
         const refCatalog = listSillyImagesReferenceCatalog(cfg.imageSource, { includeDisabled: false });
-        const modelRefInfo = getActiveImageModelReferenceInfo(cfg.imageSource, cfg.imageProfileId);
+        const modelRefInfo = getActiveImageModelReferenceInfo(cfg.imageSource, validProfileId);
         const curSrc = cfg.imageSource || 'auto';
+        const rawCurAsp = cfg.imageAspectRatio || 'ai_auto';
+        const curAsp = (rawCurAsp === 'ai_auto' || rawCurAsp === 'native')
+            ? rawCurAsp
+            : coerceAspectToSupported(rawCurAsp, aspectInfo.supportedIds);
+        const charChecked = cfg.sendCharAvatar !== undefined ? Boolean(cfg.sendCharAvatar) : (cfg.sendCharAvatarMode !== 'off');
+        const userChecked = cfg.sendUserAvatar !== undefined ? Boolean(cfg.sendUserAvatar) : (cfg.sendUserAvatarMode !== 'off');
+        const extraRefsChecked = cfg.useExtraSiRefs !== false && cfg.imageRefMode !== 'off';
+        const workshopAspectOptionsHtml = (Array.isArray(aspectInfo.options) && aspectInfo.options.length > 0)
+            ? aspectInfo.options.map((opt) => `<option value="${esc(opt.id)}" ${curAsp === opt.id ? 'selected' : ''}>Формат: ${esc(opt.studioLabelRu || opt.label || opt.id)}</option>`).join('')
+            : aspectInfo.supportedIds.map((id) => `<option value="${esc(id)}" ${curAsp === id ? 'selected' : ''}>Формат: ${esc(id)}</option>`).join('');
 
         return `
-            ${backHeader('Арт-мастерская и Рефы')}
+            ${backHeader('Арт-мастерская')}
             <div class="ps-card">
                 <div class="ps-card-title">
-                    <span>Источник генерации изображений</span>
-                    <span style="font-size:11.5px;color:${autoSummary.ready ? 'var(--ps-accent)' : '#ef8f8f'}">${autoSummary.ready ? 'Готов' : 'Проверьте настройки'}</span>
+                    <span>1. Генератор, стиль и формат</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px">
+                        <span style="font-size:11.5px;color:${autoSummary.ready ? 'var(--ps-accent)' : '#ef8f8f'}">${autoSummary.ready ? 'Готов' : 'Не готов'}</span>
+                        ${renderHelpBtn(root, 'h_gen')}
+                    </span>
                 </div>
+                ${renderHelpBox(root, 'h_gen', 'Выберите профиль и стиль рисовки из SillyImages или встроенного SD Таверны. Список форматов автоматически подстраивается под выбранного провайдера и арт-модель.')}
                 <div class="ps-seg ps-seg-3">
                     <button type="button" class="ps-seg-btn ${curSrc === 'auto' ? 'ps-on' : ''}" data-ps="set-imgsrc" data-src="auto">Авто</button>
                     <button type="button" class="ps-seg-btn ${(curSrc === 'inline_image_gen' || curSrc === 'iig') ? 'ps-on' : ''}" data-ps="set-imgsrc" data-src="inline_image_gen">SillyImages</button>
                     <button type="button" class="ps-seg-btn ${curSrc === 'st_sd' ? 'ps-on' : ''}" data-ps="set-imgsrc" data-src="st_sd">SD Таверны</button>
                 </div>
-                <div class="ps-sub">Активно: <strong style="color:var(--ps-text)">${esc(friendlySummaryLabel(autoSummary.label))}</strong>${(!autoSummary.ready && autoSummary.reason) ? ` — ${esc(autoSummary.reason)}` : ''}</div>
+
+                ${usingNativeSd ? `
+                    <textarea class="ps-ta" id="ps-custom-style" placeholder="Стиль рисовки для SD Таверны...">${esc(cfg.customStyleText)}</textarea>
+                ` : `
+                    <select class="ps-select" id="ps-profile-sel">
+                        <option value="" ${!validProfileId ? 'selected' : ''}>Профиль SI: Активный (${esc(activeBucket?.activeProfileName || 'SillyImages')}${activeBucket?.model ? ` · ${esc(activeBucket.model)}` : ''})</option>
+                        ${profiles.map((p) => `<option value="${esc(p.id)}" ${validProfileId === p.id ? 'selected' : ''}>Профиль SI: ${esc(p.name || p.apiType)}${p.model ? ` · ${esc(p.model)}` : ''}</option>`).join('')}
+                    </select>
+
+                    <select class="ps-select" id="ps-style-sel">
+                        <option value="" ${!cfg.imageStyleId ? 'selected' : ''}>Стиль SI: Активный (${esc(activeBucket?.activeStyleName || 'не выбран')})</option>
+                        <option value="__none__" ${cfg.imageStyleId === '__none__' ? 'selected' : ''}>Стиль SI: Без пресета стиля</option>
+                        ${styles.map((s) => `<option value="${esc(s.id)}" ${cfg.imageStyleId === s.id ? 'selected' : ''}>Стиль SI: ${esc(s.name || s.id)}</option>`).join('')}
+                    </select>
+                `}
+
+                <select class="ps-select" id="ps-aspect-sel">
+                    <option value="ai_auto" ${curAsp === 'ai_auto' ? 'selected' : ''}>Формат: Авто (подбирает ИИ · ${esc(aiPool.length)} форм.)</option>
+                    <option value="native" ${curAsp === 'native' ? 'selected' : ''}>Формат: ${esc(aspectInfo.studioNativeLabelRu || `Как в профиле (${aspectInfo.inheritedSummaryRu || '1:1'})`)}</option>
+                    ${workshopAspectOptionsHtml}
+                </select>
+                ${aspectInfo.noteRu ? `<div style="font-size:11.3px;color:var(--ps-muted);line-height:1.35">${esc(aspectInfo.noteRu)}</div>` : ''}
+
+                ${!usingNativeSd ? `
+                    <button type="button" class="pa-mini-btn" data-ps="refresh-si" style="align-self:flex-start;display:inline-flex;align-items:center;gap:5px;padding:6px 10px">
+                        ${ICONS.refresh}<span>Обновить списки из SillyImages</span>
+                    </button>
+                ` : ''}
             </div>
 
-            ${usingNativeSd ? `
-                <div class="ps-card">
-                    <div class="ps-card-title">Настройки встроенного Image Generation / SD Таверны</div>
-                    <div class="ps-sub">Источник SD: <strong>${esc(stSdInfo.sourceLabel || stSdInfo.source || 'не выбран')}</strong></div>
-                    <textarea class="ps-ta" id="ps-custom-style" placeholder="Визуальный стиль рисовки для SD (по желанию)...">${esc(cfg.customStyleText)}</textarea>
-                    <textarea class="ps-ta" id="ps-custom-neg" placeholder="Дополнительный негативный промпт (по желанию)...">${esc(cfg.imageCustomNegative || '')}</textarea>
-                    <div class="ps-chips">
-                        <button type="button" class="ps-chip ${cfg.imageAspectRatio === 'native' ? 'ps-on' : ''}" data-ps="set-aspect" data-asp="native">Как в SD Таверны</button>
-                        ${['2:3', '3:4', '1:1', '9:16', '16:9', '3:2', '4:3'].map((id) => `
-                            <button type="button" class="ps-chip ${cfg.imageAspectRatio === id ? 'ps-on' : ''}" data-ps="set-aspect" data-asp="${id}">${id}</button>
-                        `).join('')}
-                    </div>
-                </div>
-            ` : `
-                <div class="ps-card">
-                    <div class="ps-card-title">Профиль, стиль, негатив и пропорции SillyImages</div>
-                    ${profiles.length > 0 ? `
-                        <select class="ps-select" id="ps-profile-sel">
-                            <option value="" ${!cfg.imageProfileId ? 'selected' : ''}>Активный профиль в SillyImages</option>
-                            ${profiles.map((p) => `<option value="${esc(p.id)}" ${cfg.imageProfileId === p.id ? 'selected' : ''}>Профиль: ${esc(p.name || p.apiType)}</option>`).join('')}
-                        </select>
-                    ` : ''}
-                    <div class="ps-sub">Стиль рисовки (отправляется только в Арт-ген):</div>
-                    <div class="ps-chips">
-                        <button type="button" class="ps-chip ${cfg.imageStyleId === '' ? 'ps-on' : ''}" data-ps="pick-style" data-sid="">Активный в SI</button>
-                        <button type="button" class="ps-chip ${cfg.imageStyleId === '__none__' ? 'ps-on' : ''}" data-ps="pick-style" data-sid="__none__">Без стиля SI</button>
-                        ${styles.map((s) => `<button type="button" class="ps-chip ${cfg.imageStyleId === s.id ? 'ps-on' : ''}" data-ps="pick-style" data-sid="${esc(s.id)}">${esc(s.name || s.id)}</button>`).join('')}
-                    </div>
-                    <textarea class="ps-ta" id="ps-custom-style" placeholder="Или впишите дополнительный визуальный стиль рисовки...">${esc(cfg.customStyleText)}</textarea>
-
-                    ${negatives.length > 0 ? `
-                        <div class="ps-sub">Негативный промпт из библиотеки SillyImages:</div>
-                        <select class="ps-select" id="ps-neg-sel">
-                            <option value="" ${!cfg.imageNegativeId ? 'selected' : ''}>Активный негатив в SillyImages</option>
-                            <option value="__none__" ${cfg.imageNegativeId === '__none__' ? 'selected' : ''}>Без негативного промпта</option>
-                            ${negatives.map((np) => `<option value="${esc(np.id)}" ${cfg.imageNegativeId === np.id ? 'selected' : ''}>${esc(np.name || np.id)}</option>`).join('')}
-                        </select>
-                    ` : ''}
-
-                    <div class="ps-sub">Пропорции холста:</div>
-                    <div class="ps-chips">
-                        <button type="button" class="ps-chip ${cfg.imageAspectRatio === 'native' ? 'ps-on' : ''}" data-ps="set-aspect" data-asp="native">Как в SI (${esc(aspectInfo.inheritedSummaryRu || '1:1')})</button>
-                        ${['2:3', '3:4', '1:1', '9:16', '16:9', '3:2', '4:3', '21:9'].filter((id) => aspectInfo.supportedIds.includes(id)).map((id) => `
-                            <button type="button" class="ps-chip ${cfg.imageAspectRatio === id ? 'ps-on' : ''}" data-ps="set-aspect" data-asp="${id}">${id}</button>
-                        `).join('')}
-                    </div>
-                </div>
-
+            ${!usingNativeSd ? `
                 <div class="ps-card">
                     <div class="ps-card-title">
-                        <span>Референсы из SillyImages (стилизация и герои)</span>
-                        <span class="ps-sub">${modelRefInfo.supportsImageRefs ? `до ${modelRefInfo.maxRefs} фото` : 'текст'}</span>
+                        <span>2. Фото-референсы</span>
+                        <span style="display:inline-flex;align-items:center;gap:6px">
+                            <span class="ps-sub">${modelRefInfo.supportsImageRefs ? `до ${modelRefInfo.maxRefs} фото` : 'текст'}</span>
+                            ${renderHelpBtn(root, 'h_refs')}
+                        </span>
                     </div>
-                    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:5px">
-                        <button type="button" class="ps-chip ${cfg.imageRefMode === 'auto_lorebook' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="auto_lorebook">Авто из SI</button>
-                        <button type="button" class="ps-chip ${cfg.imageRefMode === 'auto_plus_picked' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="auto_plus_picked">Авто + Моя пачка (${cfg.pickedRefUids.length})</button>
-                        <button type="button" class="ps-chip ${cfg.imageRefMode === 'pick_sillyimages' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="pick_sillyimages">Только моя пачка (${cfg.pickedRefUids.length})</button>
-                        <button type="button" class="ps-chip ${cfg.imageRefMode === 'off' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="off">Выкл.</button>
-                    </div>
-                    <div class="ps-sub">Для безлюдных режимов («Предмет», «Карта», «Локация» и кнопок без героев) портреты лиц персонажей отключаются автоматически.</div>
-                    <select class="ps-select" id="ps-refinst-sel">
-                        <option value="sillyimages" ${(cfg.refInstructionMode || 'sillyimages') === 'sillyimages' ? 'selected' : ''}>Как настроено в самом SillyImages</option>
-                        <option value="style_only" ${cfg.refInstructionMode === 'style_only' ? 'selected' : ''}>Рефы только для стилизации рисовки (не копировать лица)</option>
-                        <option value="face_scene_clothes" ${cfg.refInstructionMode === 'face_scene_clothes' ? 'selected' : ''}>Рефы лиц героев (одежду брать из сцены)</option>
-                    </select>
-                    ${(cfg.imageRefMode === 'pick_sillyimages' || cfg.imageRefMode === 'auto_plus_picked') && refCatalog.length > 0 ? `
-                        <div style="display:flex;justify-content:space-between;align-items:center">
-                            <span class="ps-sub">Отмечено: ${cfg.pickedRefUids.length} из ${refCatalog.length}</span>
-                            <div style="display:flex;gap:5px">
-                                <button type="button" class="pa-mini-btn" data-ps="refs-all">Выбрать все</button>
-                                <button type="button" class="pa-mini-btn" data-ps="refs-none">Сбросить</button>
-                            </div>
+                    ${renderHelpBox(root, 'h_refs', 'Отправляет фото-аватары Чара и Персоны с именной подписью кто есть кто первым приоритетом. Если ИИ рисует кадр без героя, лишнее фото лица отключается автоматически.')}
+
+                    <label class="ps-check-row" style="padding:8px 10px">
+                        <input type="checkbox" id="ps-send-char-chk" ${charChecked ? 'checked' : ''} />
+                        <span class="ps-check-title">Отправлять фото {{char}}</span>
+                    </label>
+
+                    <label class="ps-check-row" style="padding:8px 10px">
+                        <input type="checkbox" id="ps-send-user-chk" ${userChecked ? 'checked' : ''} />
+                        <span class="ps-check-title">Отправлять фото {{user}}</span>
+                    </label>
+
+                    <label class="ps-check-row" style="padding:8px 10px">
+                        <input type="checkbox" id="ps-extra-refs-chk" ${extraRefsChecked ? 'checked' : ''} />
+                        <span class="ps-check-title">Доп. референсы из библиотек SillyImages</span>
+                    </label>
+
+                    <details class="pa-mini-addon">
+                        <summary><span>Негатив и ручной выбор рефов</span></summary>
+                        <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:8px">
+                            ${negatives.length > 0 ? `
+                                <select class="ps-select" id="ps-neg-sel">
+                                    <option value="" ${!cfg.imageNegativeId ? 'selected' : ''}>Активный негатив в SillyImages</option>
+                                    <option value="__none__" ${cfg.imageNegativeId === '__none__' ? 'selected' : ''}>Без негативного промпта</option>
+                                    ${negatives.map((np) => `<option value="${esc(np.id)}" ${cfg.imageNegativeId === np.id ? 'selected' : ''}>${esc(np.name || np.id)}</option>`).join('')}
+                                </select>
+                            ` : ''}
+                            <select class="ps-select" id="ps-refinst-sel">
+                                <option value="sillyimages" ${(cfg.refInstructionMode || 'sillyimages') === 'sillyimages' ? 'selected' : ''}>Режим рефов: Как в SillyImages</option>
+                                <option value="face_scene_clothes" ${cfg.refInstructionMode === 'face_scene_clothes' ? 'selected' : ''}>Лица из рефов, одежда из сцены</option>
+                                <option value="style_only" ${cfg.refInstructionMode === 'style_only' ? 'selected' : ''}>Рефы только для стиля</option>
+                            </select>
+                            ${extraRefsChecked && refCatalog.length > 0 ? `
+                                <div class="ps-seg ps-seg-2" style="width:100%">
+                                    <button type="button" class="ps-seg-btn ${(cfg.imageRefMode || 'auto_lorebook') === 'auto_lorebook' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="auto_lorebook">Авто по именам</button>
+                                    <button type="button" class="ps-seg-btn ${cfg.imageRefMode === 'pick_sillyimages' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="pick_sillyimages">Вручную (${cfg.pickedRefUids.length})</button>
+                                </div>
+                                ${cfg.imageRefMode === 'pick_sillyimages' ? `
+                                    <div class="ps-ref-grid">
+                                        ${refCatalog.map((r) => {
+                                            const on = cfg.pickedRefUids.includes(r.uid);
+                                            const th = safeThumbSrc(r.imagePath);
+                                            return `
+                                                <button type="button" class="ps-ref-card ${on ? 'ps-on' : ''}" data-ps="toggle-ref" data-uid="${esc(r.uid)}">
+                                                    <div class="ps-ref-thumb">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
+                                                    <div style="min-width:0">
+                                                        <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
+                                                        <div class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || '')}</div>
+                                                    </div>
+                                                </button>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                ` : ''}
+                            ` : ''}
                         </div>
-                        <div class="ps-ref-grid">
-                            ${refCatalog.map((r) => {
-                                const on = cfg.pickedRefUids.includes(r.uid);
-                                const th = safeThumbSrc(r.imagePath);
-                                return `
-                                    <button type="button" class="ps-ref-card ${on ? 'ps-on' : ''}" data-ps="toggle-ref" data-uid="${esc(r.uid)}">
-                                        <div class="ps-ref-thumb">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
-                                        <div style="min-width:0">
-                                            <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
-                                            <div class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || '')}</div>
-                                        </div>
-                                    </button>
-                                `;
-                            }).join('')}
-                        </div>
-                    ` : ''}
+                    </details>
                 </div>
-            `}
+            ` : ''}
         `;
     }
 
     if (sub === 'formats') {
+        const curCtxt = cfg.conceptTextMode || 'none';
         return `
-            ${backHeader('Концепт-арты и Комиксы')}
+            ${backHeader('Комиксы и Концепт-арты')}
             <div class="ps-card">
-                <div class="ps-card-title">Концепт-арты</div>
-                <select class="ps-select" id="ps-cdensity-sel">
-                    <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Богатый коллекционный альманах</option>
-                    <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Сбалансированный концепт-лист</option>
-                    <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Лаконичный крупный фокус</option>
+                <div class="ps-card-title">
+                    <span>1. Комиксы</span>
+                    ${renderHelpBtn(root, 'h_comics')}
+                </div>
+                ${renderHelpBox(root, 'h_comics', 'Формат и подача комиксов по умолчанию. В режиме авто-связки одежды предыдущий арт с персонажами из этого чата автоматически передается генератору для сохранения одежды.')}
+                <select class="ps-select" id="ps-cpreset-sel">
+                    ${COMIC_PRESET_OPTIONS.map((cp) => `<option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>Стиль подачи: ${esc(cp.label)}</option>`).join('')}
                 </select>
-                <textarea class="ps-ta" id="ps-cnote-ta" placeholder="Мои постоянные пожелания к Концепт-артам...">${esc(cfg.conceptCustomNote || '')}</textarea>
-            </div>
-
-            <div class="ps-card">
-                <div class="ps-card-title">Комиксы</div>
                 <select class="ps-select" id="ps-cdeliv-sel">
                     ${COMIC_DELIVERY_OPTIONS.map((cd) => `<option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>`).join('')}
                 </select>
-                <select class="ps-select" id="ps-cpreset-sel">
-                    ${COMIC_PRESET_OPTIONS.map((cp) => `<option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>${esc(cp.label)}</option>`).join('')}
-                </select>
-                <div class="ps-sub">Авто-отправка предыдущего арта в Арт-ген для сохранения одежды в комиксах:</div>
                 <div class="ps-seg ps-seg-2">
-                    <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity !== false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="1">Авто</button>
-                    <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity === false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="0">Только вручную</button>
+                    <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity !== false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="1">Связка одежды: Авто</button>
+                    <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity === false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="0">Связка: Вручную</button>
                 </div>
-                <div class="ps-sub">В режиме Авто берется последнее фото с персонажами из этого чата (включая арты SillyImages, Комиксы, Сцены и Концепт-арты героев). Предметы, Карты, Локации и арты без людей исключены.</div>
                 <textarea class="ps-ta" id="ps-comicnote-ta" placeholder="Мои постоянные пожелания к Комиксам...">${esc(cfg.comicCustomNote || '')}</textarea>
+            </div>
+
+            <div class="ps-card">
+                <div class="ps-card-title">
+                    <span>2. Концепт-арты</span>
+                    ${renderHelpBtn(root, 'h_concepts')}
+                </div>
+                ${renderHelpBox(root, 'h_concepts', 'Уровень проработки задает плотность деталей на листе концепт-арта при 100% свободной композиции ИИ. «Без текста» рисует чистый визуальный концепт без надписей.')}
+                <select class="ps-select" id="ps-cdensity-sel">
+                    <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Проработка: Богатая многокадровая мозаика</option>
+                    <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Проработка: Сбалансированный концепт-лист</option>
+                    <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Проработка: Лаконичный крупный фокус</option>
+                </select>
+                <div class="ps-seg ps-seg-2">
+                    ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
+                        <button type="button" class="ps-seg-btn ${curCtxt === ct.id ? 'ps-on' : ''}" data-ps="set-ctxtmode" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
+                    `).join('')}
+                </div>
+                <textarea class="ps-ta" id="ps-cnote-ta" placeholder="Мои постоянные пожелания к Концепт-артам...">${esc(cfg.conceptCustomNote || '')}</textarea>
             </div>
         `;
     }
@@ -2287,10 +2679,11 @@ function renderSubScreenHtml(root, profInfo) {
                     <button type="button" class="ps-seg-btn ${runtime.btnFormType === 'comic' ? 'ps-on' : ''}" data-ps="cb-type" data-tp="comic">Комикс</button>
                 </div>
 
-                <div class="ps-sub">Могут ли присутствовать персонажи в сцене:</div>
-                <div class="ps-seg ps-seg-2">
-                    <button type="button" class="ps-seg-btn ${runtime.btnFormAllowChars ? 'ps-on' : ''}" data-ps="cb-chars" data-val="1">Да</button>
-                    <button type="button" class="ps-seg-btn ${!runtime.btnFormAllowChars ? 'ps-on' : ''}" data-ps="cb-chars" data-val="0">Нет</button>
+                <div class="ps-sub">Герои в кадре по умолчанию:</div>
+                <div class="ps-seg ps-seg-3">
+                    <button type="button" class="ps-seg-btn ${runtime.btnFormAllowChars === 'auto' ? 'ps-on' : ''}" data-ps="cb-chars" data-val="auto">Авто (решает ИИ)</button>
+                    <button type="button" class="ps-seg-btn ${runtime.btnFormAllowChars === true ? 'ps-on' : ''}" data-ps="cb-chars" data-val="1">Есть герои</button>
+                    <button type="button" class="ps-seg-btn ${runtime.btnFormAllowChars === false ? 'ps-on' : ''}" data-ps="cb-chars" data-val="0">Без героев</button>
                 </div>
 
                 <div class="ps-sub">Режим сюжета по умолчанию:</div>
@@ -2349,7 +2742,7 @@ function renderSubScreenHtml(root, profInfo) {
                                     <span>${esc(cb.name)}</span>
                                     <span class="pa-star-mark">${ICONS.starFill}</span>
                                 </div>
-                                <div class="ps-sub">${esc(catName)} · ${cb.allowCharacters === false ? 'Без людей' : 'С героями'}</div>
+                                <div class="ps-sub">${esc(catName)} · ${cb.charsMode === 'auto' ? 'Герои: Авто (ИИ)' : (cb.allowCharacters === false ? 'Без героев' : 'Есть герои')}</div>
                             </div>
                             <div style="display:flex;gap:5px">
                                 <button type="button" class="pa-mini-btn" data-ps="edit-cb" data-id="${esc(cb.id)}">${ICONS.pen}</button>
@@ -2441,6 +2834,13 @@ function renderSubScreenHtml(root, profInfo) {
                             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.label)}</span>
                         </button>
                     `).join('')}
+                </div>
+            </div>
+            <div class="ps-card">
+                <div class="ps-card-title">Подсказки-вопросики [ ? ]</div>
+                <div class="ps-seg ps-seg-2">
+                    <button type="button" class="ps-seg-btn ${root.showHelpButtons !== false ? 'ps-on' : ''}" data-ps="set-helpbtns" data-val="1">Показывать</button>
+                    <button type="button" class="ps-seg-btn ${root.showHelpButtons === false ? 'ps-on' : ''}" data-ps="set-helpbtns" data-val="0">Отключить</button>
                 </div>
             </div>
             <div class="ps-card">
@@ -2695,10 +3095,10 @@ function renderMainArtbookWindow() {
                 </div>
             </div>
             <div class="ps-top-actions">
-                <button type="button" class="ps-top-btn ${runtime.homeSubScreen === 'preset_mode' ? 'ps-on' : ''}" data-ps="sub" data-sub="preset_mode" title="Переключить Пресет или режим Чата">
+                <button type="button" class="ps-top-btn ${runtime.homeSubScreen === 'preset_mode' ? 'ps-on' : ''}" data-ps="sub" data-sub="preset_mode" title="Переключить профиль настроек Артбука или режим этого чата">
                     ${ICONS.layers}<span>${profInfo.mode === 'chat' ? 'Этот чат' : esc(profInfo.presetName || 'База')}</span>
                 </button>
-                <button type="button" class="ps-top-btn ps-sq ${runtime.homeSubScreen === 'themes' ? 'ps-on' : ''}" data-ps="sub" data-sub="themes" title="Темы оформления">${ICONS.gear}</button>
+                <button type="button" class="ps-top-btn ps-sq ${runtime.homeSubScreen === 'themes' ? 'ps-on' : ''}" data-ps="sub" data-sub="themes" title="Темы оформления">${ICONS.palette}</button>
                 <button type="button" class="ps-top-btn ps-sq" data-ps="close" title="Закрыть">${ICONS.close}</button>
             </div>
         </header>
@@ -2722,11 +3122,24 @@ function renderMainArtbookWindow() {
 
     // Bind dynamic inputs
     win.querySelector('#ps-new-preset-in')?.addEventListener('input', (e) => { runtime.newPresetName = e.target.value; });
-    win.querySelector('#ps-profile-sel')?.addEventListener('change', (e) => { cfg.imageProfileId = e.target.value; saveRootConfig(); renderMainArtbookWindow(); });
+    win.querySelector('#ps-profile-sel')?.addEventListener('change', (e) => {
+        cfg.imageProfileId = e.target.value;
+        const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+        if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
+            cfg.imageAspectRatio = coerceAspectToSupported(cfg.imageAspectRatio, nextInfo.supportedIds);
+        }
+        saveRootConfig();
+        renderAllChatMessages();
+        renderMainArtbookWindow();
+    });
+    win.querySelector('#ps-style-sel')?.addEventListener('change', (e) => { cfg.imageStyleId = e.target.value; saveRootConfig(); renderAllChatMessages(); });
+    win.querySelector('#ps-aspect-sel')?.addEventListener('change', (e) => { cfg.imageAspectRatio = e.target.value; saveRootConfig(); renderAllChatMessages(); });
+    win.querySelector('#ps-send-char-chk')?.addEventListener('change', (e) => { cfg.sendCharAvatar = Boolean(e.target.checked); cfg.sendCharAvatarMode = cfg.sendCharAvatar ? 'on' : 'off'; saveRootConfig(); });
+    win.querySelector('#ps-send-user-chk')?.addEventListener('change', (e) => { cfg.sendUserAvatar = Boolean(e.target.checked); cfg.sendUserAvatarMode = cfg.sendUserAvatar ? 'on' : 'off'; saveRootConfig(); });
+    win.querySelector('#ps-extra-refs-chk')?.addEventListener('change', (e) => { cfg.useExtraSiRefs = Boolean(e.target.checked); saveRootConfig(); renderMainArtbookWindow(); });
     win.querySelector('#ps-neg-sel')?.addEventListener('change', (e) => { cfg.imageNegativeId = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-custom-style')?.addEventListener('input', (e) => { cfg.customStyleText = e.target.value; cfg.stSdCustomStyle = e.target.value; saveRootConfig(); });
-    win.querySelector('#ps-custom-neg')?.addEventListener('input', (e) => { cfg.imageCustomNegative = e.target.value; saveRootConfig(); });
-
+    
     const mcntCustomIn = win.querySelector('#ps-mcnt-custom');
     if (mcntCustomIn) {
         mcntCustomIn.addEventListener('input', () => {
@@ -2746,14 +3159,16 @@ function renderMainArtbookWindow() {
         });
     }
 
-    win.querySelector('#ps-hide-defs-chk')?.addEventListener('change', (e) => {
-        cfg.hideCharDefinitions = Boolean(e.target.checked);
+    const syncFourDataChecks = () => {
+        cfg.hideCharDefinitions = (cfg.sendUserDef === false && cfg.sendCharDef === false && cfg.sendScenarioDef === false);
+        cfg.hideWorldInfo = (cfg.sendLorebooksDef === false);
         saveRootConfig();
-    });
-    win.querySelector('#ps-hide-wi-chk')?.addEventListener('change', (e) => {
-        cfg.hideWorldInfo = Boolean(e.target.checked);
-        saveRootConfig();
-    });
+        renderMainArtbookWindow();
+    };
+    win.querySelector('#ps-send-udef-chk')?.addEventListener('change', (e) => { cfg.sendUserDef = Boolean(e.target.checked); syncFourDataChecks(); });
+    win.querySelector('#ps-send-cdef-chk')?.addEventListener('change', (e) => { cfg.sendCharDef = Boolean(e.target.checked); syncFourDataChecks(); });
+    win.querySelector('#ps-send-sdef-chk')?.addEventListener('change', (e) => { cfg.sendScenarioDef = Boolean(e.target.checked); syncFourDataChecks(); });
+    win.querySelector('#ps-send-ldef-chk')?.addEventListener('change', (e) => { cfg.sendLorebooksDef = Boolean(e.target.checked); syncFourDataChecks(); });
 
     win.querySelector('#ps-defctx-sel')?.addEventListener('change', (e) => { cfg.defaultContextMode = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-refinst-sel')?.addEventListener('change', (e) => { cfg.refInstructionMode = e.target.value; saveRootConfig(); });
@@ -2909,6 +3324,7 @@ function renderMainArtbookWindow() {
             return;
         }
         const iconStr = String(runtime.btnFormIcon || '').trim().slice(0, 4);
+        const savedCharsMode = runtime.btnFormAllowChars === 'auto' ? 'auto' : (runtime.btnFormAllowChars ? 'yes' : 'no');
         if (runtime.editingBtnId) {
             const hit = root.customButtons.find((x) => x.id === runtime.editingBtnId);
             if (hit) {
@@ -2916,7 +3332,8 @@ function renderMainArtbookWindow() {
                 hit.userIcon = iconStr;
                 hit.categoryId = runtime.btnFormCategoryId || 'cat_custom';
                 hit.buttonType = runtime.btnFormType || 'special';
-                hit.allowCharacters = Boolean(runtime.btnFormAllowChars);
+                hit.charsMode = savedCharsMode;
+                hit.allowCharacters = savedCharsMode !== 'no';
                 hit.defaultScope = runtime.btnFormScope;
                 hit.prompt = prompt;
             }
@@ -2927,7 +3344,8 @@ function renderMainArtbookWindow() {
                 userIcon: iconStr,
                 categoryId: runtime.btnFormCategoryId || 'cat_custom',
                 buttonType: runtime.btnFormType || 'special',
-                allowCharacters: Boolean(runtime.btnFormAllowChars),
+                charsMode: savedCharsMode,
+                allowCharacters: savedCharsMode !== 'no',
                 defaultScope: runtime.btnFormScope,
                 prompt,
             });
@@ -3006,7 +3424,10 @@ function renderMainArtbookWindow() {
                     reasoningEffortOverride: cfg.reasoningEffort || 'auto',
                     stripActiveCharFromPreset: !isChatScope,
                     hideCharDefinitions: !isChatScope || Boolean(cfg.hideCharDefinitions),
-                    hideWorldInfo: !isChatScope || Boolean(cfg.hideWorldInfo),
+                    hideWorldInfo: !isChatScope || cfg.sendLorebooksDef === false,
+                    hideUserDef: !isChatScope || cfg.sendUserDef === false,
+                    hideCharOnlyDef: !isChatScope || cfg.sendCharDef === false,
+                    hideScenarioDef: !isChatScope || cfg.sendScenarioDef === false,
                     stream: false,
                 });
             } finally {
@@ -3163,8 +3584,22 @@ function renderMainArtbookWindow() {
             }
             else if (act === 'set-theme') { root.theme = btn.dataset.theme; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'set-botbtn') { root.showBotButton = btn.dataset.val === '1'; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
-            else if (act === 'set-imgsrc') { cfg.imageSource = btn.dataset.src; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-helpbtns') { root.showHelpButtons = btn.dataset.val === '1'; if (!root.showHelpButtons) runtime.openHelpId = ''; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'toggle-help') { const hid = btn.dataset.hid || ''; runtime.openHelpId = runtime.openHelpId === hid ? '' : hid; renderMainArtbookWindow(); }
+            else if (act === 'set-imgsrc') {
+                cfg.imageSource = btn.dataset.src;
+                const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+                if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
+                    cfg.imageAspectRatio = coerceAspectToSupported(cfg.imageAspectRatio, nextInfo.supportedIds);
+                }
+                saveRootConfig();
+                renderAllChatMessages();
+                renderMainArtbookWindow();
+            }
             else if (act === 'pick-style') { cfg.imageStyleId = btn.dataset.sid; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'refresh-si') { await ensureLiveSillyImagesBridge(); renderAllChatMessages(); renderMainArtbookWindow(); }
+            else if (act === 'set-char-av') { cfg.sendCharAvatarMode = btn.dataset.val || 'sillyimages'; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-user-av') { cfg.sendUserAvatarMode = btn.dataset.val || 'sillyimages'; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-refmode') { cfg.imageRefMode = btn.dataset.rm; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'toggle-ref') {
                 const uid = btn.dataset.uid;
@@ -3187,6 +3622,7 @@ function renderMainArtbookWindow() {
             else if (act === 'set-aspect') { cfg.imageAspectRatio = btn.dataset.asp; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-trans') { cfg.transportMode = btn.dataset.val; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-storymode') { cfg.storyCaptionMode = btn.dataset.val; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-ctxtmode') { cfg.conceptTextMode = btn.dataset.val || 'none'; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-cauto') { cfg.comicAutoContinuity = btn.dataset.val === '1'; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'del-cat') {
                 const cid = btn.dataset.cid;
@@ -3197,7 +3633,11 @@ function renderMainArtbookWindow() {
                 renderMainArtbookWindow();
             }
             else if (act === 'cb-type') { syncCbForm(); runtime.btnFormType = btn.dataset.tp; renderMainArtbookWindow(); }
-            else if (act === 'cb-chars') { syncCbForm(); runtime.btnFormAllowChars = btn.dataset.val === '1'; renderMainArtbookWindow(); }
+            else if (act === 'cb-chars') {
+                syncCbForm();
+                runtime.btnFormAllowChars = btn.dataset.val === 'auto' ? 'auto' : (btn.dataset.val === '1');
+                renderMainArtbookWindow();
+            }
             else if (act === 'cb-scope') { syncCbForm(); runtime.btnFormScope = btn.dataset.sc; renderMainArtbookWindow(); }
             else if (act === 'ai-plang') {
                 syncCbForm();
@@ -3217,7 +3657,7 @@ function renderMainArtbookWindow() {
                 runtime.btnFormIcon = cb.userIcon || '';
                 runtime.btnFormCategoryId = cb.categoryId || 'cat_custom';
                 runtime.btnFormType = cb.buttonType || 'special';
-                runtime.btnFormAllowChars = cb.allowCharacters !== false;
+                runtime.btnFormAllowChars = cb.charsMode === "auto" ? "auto" : (cb.allowCharacters !== false);
                 runtime.btnFormScope = cb.defaultScope || 'from_scene';
                 runtime.btnFormPrompt = cb.prompt || '';
                 renderMainArtbookWindow();
@@ -3452,6 +3892,28 @@ function bootPocketArtbook() {
         });
         obs.observe(chatEl, { childList: true });
     }
+
+    void ensureLiveSillyImagesBridge();
+    onLiveSillyImagesBridgeReady(() => {
+        renderAllChatMessages();
+        if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+    });
+
+    document.addEventListener('change', (e) => {
+        const t = e.target;
+        if (!(t instanceof HTMLElement)) return;
+        const id = String(t.id || '');
+        if (
+            id.startsWith('iig-')
+            || id.startsWith('sd_')
+            || t.closest?.('#inline_image_gen_settings, #iig-settings, #sd_container, #sd_settings')
+        ) {
+            setTimeout(() => {
+                renderAllChatMessages();
+                if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+            }, 30);
+        }
+    });
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -3461,4 +3923,39 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         bootPocketArtbook();
     }
     window.PocketArtbook = { open: openMainArtbookDialog };
+}
+
+export function __testRenderAllViewsForAudit() {
+    const root = getRootConfig();
+    const profInfo = getActiveProfile(root);
+    const out = {};
+    out.home = renderHomeDashboardHtml(root, profInfo);
+    for (const sub of ['preset_mode', 'transport', 'art_workshop', 'formats', 'buttons', 'refining', 'themes', 'inspector', 'guide']) {
+        runtime.homeSubScreen = sub;
+        out['sub_' + sub] = renderSubScreenHtml(root, profInfo);
+    }
+    runtime.homeSubScreen = '';
+    out.album_empty = renderAlbumScreenHtml(root);
+    root.albumIndex.push({
+        id: 'test_grp_1',
+        createdAt: Date.now(),
+        chatId: 'test_chat',
+        characterKey: 'char1',
+        characterName: 'Дарий',
+        mesId: 0,
+        kind: 'comic',
+        allowCharacters: true,
+        isComic: true,
+        sceneScope: 'from_scene',
+        title: 'Тестовый комикс',
+        hiddenDescription: 'Описание сцены',
+        contextMode: 'none',
+        images: [
+            { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', caption: 'Кадр 1', storyCaption: 'Рассказ 1', prompt: 'Frame 1 prompt', charsInFrame: 'both', aspectRatio: '2:3', resolvedAspect: '2:3' },
+            { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', caption: 'Кадр 2', storyCaption: '', prompt: 'Frame 2 prompt', charsInFrame: 'none', aspectRatio: '16:9', resolvedAspect: '16:9' },
+        ],
+    });
+    out.album_populated = renderAlbumScreenHtml(root);
+    root.albumIndex.pop();
+    return { views: out, resolveDataHideFlags: (c, a) => resolveDataHideFlags(c, a), resolveEffectiveRefOptions: (c, m, a, f) => resolveEffectiveRefOptions(c, m, a, f) };
 }

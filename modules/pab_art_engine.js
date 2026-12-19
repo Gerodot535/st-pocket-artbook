@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.5.0-beta-mxubhs4z';
+} from './pab_core_utils.js?v=1.6.1-beta-mxukoy83';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -528,13 +528,14 @@ export function getSillyImagesOpenRouterCaps(modelId) {
 
 export function classifySillyImagesOpenAIModel(modelId) {
     if (typeof liveSillyImagesBridge?.classifyOpenAIModel === 'function') {
-        return liveSillyImagesBridge.classifyOpenAIModel(modelId);
+        const liveKind = liveSillyImagesBridge.classifyOpenAIModel(modelId);
+        if (liveKind && liveKind !== 'unknown') return liveKind;
     }
     const id = String(modelId || '').toLowerCase().trim();
     if (id.includes('gpt-image-1.5') || id.includes('gpt-image-1-5')) return 'gpt-image-1.5';
     if (id.includes('gpt-image-1-mini')) return 'gpt-image-1-mini';
     if (id.includes('gpt-image-1')) return 'gpt-image-1';
-    if (id.includes('gpt-image')) return 'gpt-image';
+    if (id.includes('gpt-image') || id.includes('chatgpt-image') || id.includes('gpt-4o-image')) return 'gpt-image';
     if (id.includes('flux-1-kontext') || (id.includes('flux') && id.includes('kontext'))) return 'flux-kontext';
     if (id.includes('dall-e-3')) return 'dall-e-3';
     if (id.includes('dall-e-2')) return 'dall-e-2';
@@ -622,11 +623,59 @@ export function resolveInheritedProfileAspectInfo(imgCfg) {
     }
     const apiType = String(imgCfg.apiType || '').toLowerCase().trim();
     const model = String(resolveBucketModel(imgCfg) || '');
+    const mLow = model.toLowerCase();
     const endpointLow = String(imgCfg.endpoint || '').toLowerCase();
     const isPollinations = apiType === 'pollinations' || endpointLow.includes('pollinations.ai');
-    const isGeminiDirect = apiType === 'gemini' || (apiType === 'openai' && endpointLow.includes('google-ai'));
+    const oaKind = classifySillyImagesOpenAIModel(model);
+    const gemKind = classifySillyImagesGeminiModel(model);
+    const isGrokModel = apiType === 'xai' || /\bgrok\b|^x-ai\//i.test(mLow);
+    const isNaiModel = apiType === 'novelai' || /^(?:novelai|nai-diffusion)/i.test(mLow);
+    const isGeminiDirect = apiType === 'gemini'
+        || (gemKind !== 'unknown' && apiType !== 'openrouter' && apiType !== 'naistera')
+        || (apiType === 'openai' && endpointLow.includes('google-ai') && oaKind === 'unknown' && !isGrokModel && !isNaiModel);
+
+    if (apiType === 'naistera') {
+        const rawNai = String(imgCfg.naisteraAspectRatio || '1:1').trim();
+        const ar = NAI_SUPPORTED_ASPECT_IDS.includes(rawNai) ? rawNai : '1:1';
+        return { aspectRatio: ar, size: '', summaryRu: ar, summaryEn: ar };
+    }
+
+    if (apiType === 'novelai' || (isNaiModel && apiType !== 'openrouter')) {
+        const rawNai = String(imgCfg.novelaiAspectRatio || imgCfg.aspectRatio || '2:3').trim();
+        const ar = NAI_SUPPORTED_ASPECT_IDS.includes(rawNai) ? rawNai : '2:3';
+        return { aspectRatio: ar, size: '', summaryRu: ar, summaryEn: ar };
+    }
+
+    if (isSillyImagesGptImageFamily(oaKind) || oaKind === 'dall-e-3' || oaKind === 'dall-e-2') {
+        const mapped = mapAspectAndSizeForOpenAIModel('native', imgCfg.size, oaKind);
+        const sum = mapped.size === 'auto' ? 'Auto' : `${mapped.aspectLabel} · ${mapped.size}`;
+        return {
+            aspectRatio: mapped.aspectLabel,
+            size: mapped.size,
+            summaryRu: sum,
+            summaryEn: sum,
+        };
+    }
+
+    if (apiType === 'xai' || (isGrokModel && apiType !== 'openrouter')) {
+        const validXai = new Set(['auto', ...XAI_SUPPORTED_ASPECT_IDS]);
+        const rawXai = String(imgCfg.xaiAspectRatio || imgCfg.aspectRatio || '1:1').trim();
+        const ar = validXai.has(rawXai) ? rawXai : '1:1';
+        const res = String(imgCfg.xaiResolution || '1k').toLowerCase() === '2k' ? '2K' : '1K';
+        return {
+            aspectRatio: ar,
+            size: res,
+            summaryRu: apiType === 'xai' ? `${ar === 'auto' ? 'Авто' : ar} · ${res}` : (ar === 'auto' ? 'Авто' : ar),
+            summaryEn: apiType === 'xai' ? `${ar === 'auto' ? 'Auto' : ar} · ${res}` : (ar === 'auto' ? 'Auto' : ar),
+        };
+    }
 
     if (apiType === 'openrouter') {
+        if (isGrokModel) {
+            const profAr = String(imgCfg.aspectRatio || '1:1').trim();
+            const ar = XAI_SUPPORTED_ASPECT_IDS.includes(profAr) ? profAr : '1:1';
+            return { aspectRatio: ar, size: '', summaryRu: ar, summaryEn: ar };
+        }
         const caps = getSillyImagesOpenRouterCaps(model);
         const profAr = String(imgCfg.aspectRatio || '1:1').trim();
         const ar = caps.aspectRatios.includes(profAr) ? profAr : '1:1';
@@ -656,31 +705,6 @@ export function resolveInheritedProfileAspectInfo(imgCfg) {
         };
     }
 
-    if (apiType === 'xai') {
-        const validXai = new Set(['auto', ...XAI_SUPPORTED_ASPECT_IDS]);
-        const rawXai = String(imgCfg.xaiAspectRatio || '1:1').trim();
-        const ar = validXai.has(rawXai) ? rawXai : '1:1';
-        const res = String(imgCfg.xaiResolution || '1k').toLowerCase() === '2k' ? '2K' : '1K';
-        return {
-            aspectRatio: ar,
-            size: res,
-            summaryRu: `${ar === 'auto' ? 'Авто' : ar} · ${res}`,
-            summaryEn: `${ar === 'auto' ? 'Auto' : ar} · ${res}`,
-        };
-    }
-
-    if (apiType === 'naistera') {
-        const rawNai = String(imgCfg.naisteraAspectRatio || '1:1').trim();
-        const ar = NAI_SUPPORTED_ASPECT_IDS.includes(rawNai) ? rawNai : '1:1';
-        return { aspectRatio: ar, size: '', summaryRu: ar, summaryEn: ar };
-    }
-
-    if (apiType === 'novelai') {
-        const rawNai = String(imgCfg.novelaiAspectRatio || '2:3').trim();
-        const ar = NAI_SUPPORTED_ASPECT_IDS.includes(rawNai) ? rawNai : '2:3';
-        return { aspectRatio: ar, size: '', summaryRu: ar, summaryEn: ar };
-    }
-
     if (apiType === 'a1111') {
         const w = Math.max(64, Number(imgCfg.a1111Width) || 512);
         const h = Math.max(64, Number(imgCfg.a1111Height) || 512);
@@ -701,7 +725,6 @@ export function resolveInheritedProfileAspectInfo(imgCfg) {
     }
 
     // OpenAI / Electron Hub / OpenAI-compatible
-    const oaKind = classifySillyImagesOpenAIModel(model);
     const mapped = mapAspectAndSizeForOpenAIModel('native', imgCfg.size, oaKind);
     const sum = mapped.size === 'auto' ? 'Auto' : `${mapped.aspectLabel} · ${mapped.size}`;
     return {
@@ -733,7 +756,27 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
         }
         if (isNativeStSdActive(sourcePref)) {
             const stSd = detectNativeStSd();
-            const sdAspectIds = [...ST_SD_SUPPORTED_ASPECT_IDS];
+            const sdSrc = String(stSd.source || '').toLowerCase();
+            const sdMod = String(stSd.model || '');
+            const sdOaKind = classifySillyImagesOpenAIModel(sdMod);
+            let sdAspectIds = [...ST_SD_SUPPORTED_ASPECT_IDS];
+            let sdSizeMap = null;
+            if (sdSrc === 'novel' || /^(?:novelai|nai-diffusion)/i.test(sdMod)) {
+                sdAspectIds = [...NAI_SUPPORTED_ASPECT_IDS];
+            } else if (sdSrc === 'xai' || /\bgrok\b/i.test(sdMod)) {
+                sdAspectIds = [...XAI_SUPPORTED_ASPECT_IDS];
+            } else if (isSillyImagesGptImageFamily(sdOaKind)) {
+                sdAspectIds = Object.keys(GPT_IMAGE_SIZE_MAP);
+                sdSizeMap = GPT_IMAGE_SIZE_MAP;
+            } else if (sdOaKind === 'dall-e-3') {
+                sdAspectIds = ['1:1', '9:16', '16:9'];
+                sdSizeMap = DALLE3_SIZE_MAP;
+            } else if (sdOaKind === 'dall-e-2') {
+                sdAspectIds = ['1:1'];
+                sdSizeMap = { '1:1': '1024x1024' };
+            } else if (sdSrc === 'google' || classifySillyImagesGeminiModel(sdMod) !== 'unknown') {
+                sdAspectIds = [...getSillyImagesGeminiCaps(sdMod).aspectRatios];
+            }
             const dimLabel = (stSd.width > 0 && stSd.height > 0) ? `${stSd.width}x${stSd.height}` : '';
             const inhRu = dimLabel || 'настройки SD';
             const inhEn = dimLabel || 'Tavern SD';
@@ -743,13 +786,13 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 model: stSd.model || srcTag,
                 profileName: srcTag,
                 supportedIds: sdAspectIds,
-                options: buildAspectOptionList(sdAspectIds),
+                options: buildAspectOptionList(sdAspectIds, sdSizeMap),
                 inheritedSummaryRu: inhRu,
                 inheritedSummaryEn: inhEn,
                 studioNativeLabelRu: `Как в SD Таверны (${dimLabel ? `сейчас: ${dimLabel}` : 'по настройкам панели SD'})`,
                 studioNativeLabelEn: `Inherit from Tavern SD (${dimLabel ? `current: ${dimLabel}` : 'use SD panel settings'})`,
-                noteRu: `Родной SD Таверны (${srcTag}): при выборе формата размеры временно передаются на один кадр и сразу возвращаются обратно.`,
-                noteEn: `Native Tavern SD (${srcTag}): selected ratio temporarily sets width/height for one frame and restores your SD settings afterwards.`,
+                noteRu: `Родной SD Таверны (${srcTag}${stSd.model ? ` · ${stSd.model}` : ''}): доступно ${sdAspectIds.length} родных пропорций модели.`,
+                noteEn: `Native Tavern SD (${srcTag}${stSd.model ? ` · ${stSd.model}` : ''}): ${sdAspectIds.length} native model aspect ratios.`,
             };
         }
         const picked = pickEffectiveBucket(sourcePref);
@@ -775,13 +818,12 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
         const endpointLow = String(imgCfg.endpoint || '').toLowerCase();
         const profileName = imgCfg.profileName || 'Активный профиль';
         const inherited = resolveInheritedProfileAspectInfo(imgCfg);
-        const studioNativeLabelRu = `Как в SillyImages (из профиля · сейчас: ${inherited.summaryRu})`;
-        const studioNativeLabelEn = `Inherit from SillyImages (profile: ${inherited.summaryEn})`;
+        const studioNativeLabelRu = `Как в профиле (${inherited.summaryRu})`;
+        const studioNativeLabelEn = `Inherit from profile (${inherited.summaryEn})`;
 
-        if (apiType === 'openrouter') {
-            const orCaps = getSillyImagesOpenRouterCaps(model);
-            const ids = [...orCaps.aspectRatios];
-            const shortMod = model ? model.split('/').pop() : 'OpenRouter';
+        if (apiType === 'novelai' || apiType === 'naistera' || (apiType !== 'openrouter' && /^(?:novelai|nai-diffusion)/i.test(mLow))) {
+            const ids = [...NAI_SUPPORTED_ASPECT_IDS];
+            const provName = apiType === 'novelai' ? 'NovelAI' : (apiType === 'naistera' ? 'Naistera' : 'NovelAI Proxy');
             return {
                 apiType,
                 model,
@@ -792,31 +834,8 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 inheritedSummaryEn: inherited.summaryEn,
                 studioNativeLabelRu,
                 studioNativeLabelEn,
-                noteRu: orCaps.isGeminiOpenRouter
-                    ? `OpenRouter (${shortMod}): доступны все ${ids.length} форматов и наследование из SillyImages (${inherited.summaryRu}).`
-                    : `OpenRouter (${shortMod}): доступны все 10 пропорций OpenRouter и прямое наследование из SillyImages (${inherited.summaryRu}).`,
-                noteEn: `OpenRouter (${shortMod}): all ${ids.length} aspect ratios + SillyImages profile inheritance (${inherited.summaryEn}).`,
-            };
-        }
-
-        const isGeminiDirect = apiType === 'gemini'
-            || (apiType === 'openai' && endpointLow.includes('google-ai'));
-
-        if (isGeminiDirect) {
-            const gemCaps = getSillyImagesGeminiCaps(model);
-            const ids = [...gemCaps.aspectRatios];
-            return {
-                apiType,
-                model,
-                profileName,
-                supportedIds: ids,
-                options: buildAspectOptionList(ids),
-                inheritedSummaryRu: inherited.summaryRu,
-                inheritedSummaryEn: inherited.summaryEn,
-                studioNativeLabelRu,
-                studioNativeLabelEn,
-                noteRu: `Gemini Image (${model || 'активная модель'}): доступны все ${ids.length} форматов и наследование из SillyImages (${inherited.summaryRu}).`,
-                noteEn: `Gemini Image (${model || 'active model'}): ${ids.length} aspect ratios + SillyImages inheritance (${inherited.summaryEn}).`,
+                noteRu: `${provName}${model ? ` (${model})` : ''}: подключены 5 родных пропорций (1:1, 2:3, 3:2, 9:16, 16:9) · в профиле ${inherited.summaryRu}.`,
+                noteEn: `${provName}${model ? ` (${model})` : ''}: 5 native aspect ratios (1:1, 2:3, 3:2, 9:16, 16:9) · profile ${inherited.summaryEn}.`,
             };
         }
 
@@ -844,8 +863,8 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 inheritedSummaryEn: inherited.summaryEn,
                 studioNativeLabelRu,
                 studioNativeLabelEn,
-                noteRu: `GPT Image (${model}): подключены ${ids.length} родных формата OpenAI — 1:1 (1024x1024), 2:3 (1024x1536 портрет) и 3:2 (1536x1024 альбом).`,
-                noteEn: `GPT Image (${model}): ${ids.length} native OpenAI formats — 1:1 (1024x1024), 2:3 (1024x1536 portrait), and 3:2 (1536x1024 landscape).`,
+                noteRu: `GPT Image (${model}): подключены ${ids.length} родных формата — 1:1 (1024x1024), 2:3 (1024x1536) и 3:2 (1536x1024).`,
+                noteEn: `GPT Image (${model}): ${ids.length} native formats — 1:1 (1024x1024), 2:3 (1024x1536), and 3:2 (1536x1024).`,
             };
         }
 
@@ -883,7 +902,7 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
             };
         }
 
-        if (apiType === 'xai' || mLow.includes('grok')) {
+        if (apiType === 'xai' || /\bgrok\b|^x-ai\//i.test(mLow)) {
             const ids = [...XAI_SUPPORTED_ASPECT_IDS];
             return {
                 apiType,
@@ -895,14 +914,15 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 inheritedSummaryEn: inherited.summaryEn,
                 studioNativeLabelRu,
                 studioNativeLabelEn,
-                noteRu: `xAI Grok Imagine: доступны все ${ids.length} родных пропорций и наследование из SillyImages (${inherited.summaryRu}).`,
-                noteEn: `xAI Grok Imagine: all ${ids.length} native aspect ratios + SillyImages inheritance (${inherited.summaryEn}).`,
+                noteRu: `xAI Grok (${model || 'grok-imagine'}): подключены все ${ids.length} родных пропорций · в профиле ${inherited.summaryRu}.`,
+                noteEn: `xAI Grok (${model || 'grok-imagine'}): all ${ids.length} native aspect ratios · profile ${inherited.summaryEn}.`,
             };
         }
 
-        if (apiType === 'novelai' || apiType === 'naistera') {
-            const ids = [...NAI_SUPPORTED_ASPECT_IDS];
-            const provName = apiType === 'novelai' ? 'NovelAI' : 'Naistera';
+        if (apiType === 'openrouter') {
+            const orCaps = getSillyImagesOpenRouterCaps(model);
+            const ids = [...orCaps.aspectRatios];
+            const shortMod = model ? model.split('/').pop() : 'OpenRouter';
             return {
                 apiType,
                 model,
@@ -913,8 +933,31 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 inheritedSummaryEn: inherited.summaryEn,
                 studioNativeLabelRu,
                 studioNativeLabelEn,
-                noteRu: `${provName}: подключены 5 родных пропорций (1:1, 2:3, 3:2, 9:16, 16:9) и наследование из SillyImages (${inherited.summaryRu}).`,
-                noteEn: `${provName}: 5 native aspect ratios (1:1, 2:3, 3:2, 9:16, 16:9) + SillyImages inheritance (${inherited.summaryEn}).`,
+                noteRu: `OpenRouter (${shortMod}): доступно ${ids.length} пропорций модели · в профиле ${inherited.summaryRu}.`,
+                noteEn: `OpenRouter (${shortMod}): ${ids.length} model aspect ratios · profile ${inherited.summaryEn}.`,
+            };
+        }
+
+        const gemKind = classifySillyImagesGeminiModel(model);
+        const isGeminiDirect = apiType === 'gemini'
+            || gemKind !== 'unknown'
+            || (apiType === 'openai' && endpointLow.includes('google-ai') && oaKind === 'unknown');
+
+        if (isGeminiDirect) {
+            const gemCaps = getSillyImagesGeminiCaps(model);
+            const ids = [...gemCaps.aspectRatios];
+            return {
+                apiType,
+                model,
+                profileName,
+                supportedIds: ids,
+                options: buildAspectOptionList(ids),
+                inheritedSummaryRu: inherited.summaryRu,
+                inheritedSummaryEn: inherited.summaryEn,
+                studioNativeLabelRu,
+                studioNativeLabelEn,
+                noteRu: `Gemini Image (${model || 'активная модель'}): доступно ${ids.length} родных пропорций · в профиле ${inherited.summaryRu}.`,
+                noteEn: `Gemini Image (${model || 'active model'}): ${ids.length} native aspect ratios · profile ${inherited.summaryEn}.`,
             };
         }
 
@@ -931,8 +974,8 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 inheritedSummaryEn: inherited.summaryEn,
                 studioNativeLabelRu,
                 studioNativeLabelEn,
-                noteRu: `${provName}: свободный холст (все 10 пропорций) и наследование из профиля (${inherited.summaryRu}).`,
-                noteEn: `${provName}: custom canvas (all 10 aspect ratios) + profile inheritance (${inherited.summaryEn}).`,
+                noteRu: `${provName}: свободный холст (${ids.length} пропорций) · в профиле ${inherited.summaryRu}.`,
+                noteEn: `${provName}: custom canvas (${ids.length} aspect ratios) · profile ${inherited.summaryEn}.`,
             };
         }
 
@@ -955,8 +998,8 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
             inheritedSummaryEn: inherited.summaryEn,
             studioNativeLabelRu,
             studioNativeLabelEn,
-            noteRu: `${provLabelRu} (${model || 'профиль'}): все 10 пропорций холста и наследование из SillyImages (${inherited.summaryRu}).`,
-            noteEn: `${provLabelEn} (${model || 'profile'}): all 10 canvas ratios + SillyImages inheritance (${inherited.summaryEn}).`,
+            noteRu: `${provLabelRu} (${model || 'профиль'}): ${compatIds.length} пропорций холста · в профиле ${inherited.summaryRu}.`,
+            noteEn: `${provLabelEn} (${model || 'profile'}): ${compatIds.length} canvas ratios · profile ${inherited.summaryEn}.`,
         };
     } catch {
         return {
@@ -984,11 +1027,12 @@ export function resolveIsolatedImageConfig(cfgBase, requestedProfileId = '') {
     const profiles = Array.isArray(cfgBase.connectionProfiles)
         ? cfgBase.connectionProfiles.filter((p) => p && typeof p === 'object' && p.id)
         : [];
-    const explicitId = String(requestedProfileId || '').trim();
+    const rawExplicitId = String(requestedProfileId || '').trim();
+    const selectedProfile = rawExplicitId ? (profiles.find((p) => p.id === rawExplicitId) || null) : null;
+    const explicitId = selectedProfile ? rawExplicitId : '';
     const activeNamedProfile = !explicitId && cfgBase.activeConnectionProfileId
         ? profiles.find((p) => p.id === cfgBase.activeConnectionProfileId)
         : null;
-    const selectedProfile = explicitId ? profiles.find((p) => p.id === explicitId) : null;
 
     // Only global non-credential fields come from cfgBase (strictly READ-ONLY)
     const globalShared = {
@@ -1133,7 +1177,7 @@ export function listImageExtensionBuckets() {
         if (typeof v.apiType !== 'string' && !Array.isArray(v.connectionProfiles)) continue;
 
         const isDisabled = isImageExtensionDisabledInTavern(key, v, disabledList);
-        const resolvedActive = resolveIsolatedImageConfig(v, v.activeConnectionProfileId || '');
+        const resolvedActive = resolveIsolatedImageConfig(v, '');
         const activeValidation = isDisabled
             ? { ready: false, reason: 'Расширение отключено в SillyTavern.' }
             : validateResolvedImageConfig(resolvedActive);
@@ -1155,6 +1199,11 @@ export function listImageExtensionBuckets() {
                 };
             });
 
+        const stylesList = (Array.isArray(v.styles) ? v.styles : [])
+            .filter((s) => s && s.id)
+            .map((s) => ({ id: s.id, name: s.name || s.id }));
+        const activeStyleObj = stylesList.find((s) => s.id === v.activeStyleId);
+
         out.push({
             key,
             enabled: !isDisabled,
@@ -1163,11 +1212,13 @@ export function listImageExtensionBuckets() {
             model: resolveBucketModel(resolvedActive),
             apiType: resolvedActive.apiType || '',
             activeProfileName: resolvedActive.profileName || 'Default',
+            activeStyleId: String(v.activeStyleId || ''),
+            activeStyleName: activeStyleObj ? activeStyleObj.name : '',
+            sendCharAvatar: Boolean(v.sendCharAvatar || v.naisteraSendCharAvatar),
+            sendUserAvatar: Boolean(v.sendUserAvatar || v.naisteraSendUserAvatar),
             extAspectRatio: resolveInheritedProfileAspectInfo(resolvedActive).summaryRu,
             profiles,
-            styles: (Array.isArray(v.styles) ? v.styles : [])
-                .filter((s) => s && s.id)
-                .map((s) => ({ id: s.id, name: s.name || s.id })),
+            styles: stylesList,
             negativePrompts: (Array.isArray(v.negativePrompts) ? v.negativePrompts : [])
                 .filter((n) => n && n.id)
                 .map((n) => ({ id: n.id, name: n.name || n.id })),
@@ -1942,18 +1993,23 @@ async function resolveActiveReferencePayloadList({
     matchText = '',
     maxRefs = 5,
     fusionBlendRefs = false,
+    allowCharacters = true,
+    sendCharAvatarOverride = 'sillyimages',
+    sendUserAvatarOverride = 'sillyimages',
     signal = null,
     timeoutMs = DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
 } = {}) {
     const normalizedMode = String(refMode || 'off').trim();
     const hasExtraCtx = Array.isArray(extraContextRefs) && extraContextRefs.length > 0;
-    if (normalizedMode === 'off' && !hasExtraCtx && (!Array.isArray(customRefDataUrls) || customRefDataUrls.length === 0)) {
+    const hasExplicitAvatarOn = allowCharacters !== false
+        && (sendCharAvatarOverride === 'on' || sendUserAvatarOverride === 'on');
+    if (normalizedMode === 'off' && !hasExtraCtx && !hasExplicitAvatarOn && (!Array.isArray(customRefDataUrls) || customRefDataUrls.length === 0)) {
         return [];
     }
 
     const cap = Math.max(1, Number(maxRefs) || 5);
     const out = [];
-    const pushResolved = (rawDataUrl, desc, label, sourceTag = '', previewUrl = '') => {
+    const pushResolved = (rawDataUrl, desc, label, sourceTag = '', previewUrl = '', isHeroIdentity = false) => {
         const parts = splitDataUrlComponents(rawDataUrl);
         if (parts) {
             out.push({
@@ -1964,6 +2020,7 @@ async function resolveActiveReferencePayloadList({
                 label: String(label || '').trim(),
                 sourceTag: String(sourceTag || '').trim(),
                 previewUrl: previewUrl || parts.dataUrl,
+                isHeroIdentity: Boolean(isHeroIdentity),
             });
         } else if (String(desc || '').trim()) {
             out.push({
@@ -1974,6 +2031,7 @@ async function resolveActiveReferencePayloadList({
                 label: String(label || '').trim(),
                 sourceTag: String(sourceTag || '').trim(),
                 previewUrl: previewUrl || '',
+                isHeroIdentity: Boolean(isHeroIdentity),
             });
         }
     };
@@ -1987,10 +2045,11 @@ async function resolveActiveReferencePayloadList({
                 const dUrl = rawSrc.startsWith('data:') ? rawSrc : await urlToDataUrl(rawSrc, signal, timeoutMs);
                 pushResolved(
                     dUrl,
-                    ctxItem.description || 'Scene continuity reference from previous RP artwork: keep character clothing, outfit details, physical state, and environment consistent.',
+                    ctxItem.description || 'ATTACHED SCENE & OUTFIT CONTINUITY PHOTO: Preserve character clothing, outfit details, physical state, and props shown in this previous scene artwork.',
                     ctxItem.label || 'Контекст-арт сцены',
                     ctxItem.sourceTag || 'Контекст из чата (одежда/сцена)',
                     rawSrc,
+                    true,
                 );
             } catch {}
         }
@@ -2023,45 +2082,82 @@ async function resolveActiveReferencePayloadList({
             .map((it) => ({ ...it, _matchSource: `Выбрано вручную · ${it.bookName || 'SillyImages'}` }));
     } else if (normalizedMode === 'auto_lorebook') {
         rawItems = matchSillyImagesReferencesByText(sourcePref, matchText, cap);
+    }
 
-        // Honor SillyImages native sendCharAvatar & sendUserAvatar toggles when character references are active
+    // Priority #1 Hero Photo Avatars ({{char}} & {{user}}) — placed FIRST so extra lorebook refs never push them out of model limit!
+    if (allowCharacters !== false && normalizedMode !== 'custom_photo' && normalizedMode !== 'explicit') {
         let siCfg = null;
         try { siCfg = pickEffectiveBucket(sourcePref)?.cfg || null; } catch {}
         const ctx = getTavernContext();
-        if (siCfg && ctx && String(matchText || '').trim()) {
-            const wantCharAv = Boolean(siCfg.sendCharAvatar || siCfg.naisteraSendCharAvatar);
-            const wantUserAv = Boolean(siCfg.sendUserAvatar || siCfg.naisteraSendUserAvatar);
+        const wantCharAv = sendCharAvatarOverride === 'on'
+            ? true
+            : (sendCharAvatarOverride === 'off'
+                ? false
+                : (normalizedMode !== 'off' && Boolean(siCfg?.sendCharAvatar || siCfg?.naisteraSendCharAvatar)));
+        const wantUserAv = sendUserAvatarOverride === 'on'
+            ? true
+            : (sendUserAvatarOverride === 'off'
+                ? false
+                : (normalizedMode !== 'off' && Boolean(siCfg?.sendUserAvatar || siCfg?.naisteraSendUserAvatar)));
+
+        if (ctx && (wantCharAv || wantUserAv)) {
+            const priorityAvatars = [];
             if (wantCharAv && ctx.characterId !== undefined && ctx.characterId !== null && ctx.characters?.[ctx.characterId]?.avatar) {
                 const ch = ctx.characters[ctx.characterId];
+                const charLabel = String(ch.name || 'Character').trim() || 'Character';
+                const charSignedDesc = `IDENTITY PHOTO FOR CHARACTER "${charLabel}": Match this exact face, hair, eye color, and build whenever "${charLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
                 const avPath = `/characters/${encodeURIComponent(ch.avatar)}`;
-                if (!rawItems.some((x) => x.imagePath === avPath || x.kind === 'char_lib')) {
-                    rawItems.unshift({
-                        name: ch.name || 'Character',
+                const existingIdx = rawItems.findIndex((x) => x.imagePath === avPath || x.kind === 'char_lib');
+                if (existingIdx >= 0) {
+                    const [lifted] = rawItems.splice(existingIdx, 1);
+                    priorityAvatars.push({
+                        ...lifted,
+                        description: lifted.description ? `${charSignedDesc} ${lifted.description}` : charSignedDesc,
+                        _isHeroIdentity: true,
+                    });
+                } else {
+                    priorityAvatars.push({
+                        name: charLabel,
                         imagePath: avPath,
-                        description: '',
+                        description: charSignedDesc,
                         bookName: 'SillyImages',
-                        _matchSource: 'Аватар текущего персонажа (SillyImages)',
+                        _matchSource: `Фото Персонажа (${charLabel})`,
+                        _isHeroIdentity: true,
                     });
                 }
             }
             if (wantUserAv) {
                 let uFile = '';
-                if (siCfg.useActiveUserPersonaAvatar) {
+                if (!siCfg || siCfg.useActiveUserPersonaAvatar !== false) {
                     uFile = String(ctx.userAvatar || globalThis.user_avatar || '').trim();
                 }
-                if (!uFile) uFile = String(siCfg.userAvatarFile || '').trim();
+                if (!uFile && siCfg) uFile = String(siCfg.userAvatarFile || '').trim();
                 if (uFile) {
+                    const userLabel = String(ctx.name1 || 'User').trim() || 'User';
+                    const userSignedDesc = `IDENTITY PHOTO FOR USER PERSONA "${userLabel}": Match this exact face, hair, eye color, and build whenever "${userLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
                     const uPath = uFile.startsWith('/') ? uFile : `/User Avatars/${encodeURIComponent(uFile)}`;
-                    if (!rawItems.some((x) => x.imagePath === uPath || x.kind === 'user_lib')) {
-                        rawItems.push({
-                            name: ctx.name1 || 'User',
+                    const existingIdx = rawItems.findIndex((x) => x.imagePath === uPath || x.kind === 'user_lib');
+                    if (existingIdx >= 0) {
+                        const [lifted] = rawItems.splice(existingIdx, 1);
+                        priorityAvatars.push({
+                            ...lifted,
+                            description: lifted.description ? `${userSignedDesc} ${lifted.description}` : userSignedDesc,
+                            _isHeroIdentity: true,
+                        });
+                    } else {
+                        priorityAvatars.push({
+                            name: userLabel,
                             imagePath: uPath,
-                            description: '',
+                            description: userSignedDesc,
                             bookName: 'SillyImages',
-                            _matchSource: 'Аватар активной Персоны (SillyImages)',
+                            _matchSource: `Фото Персоны (${userLabel})`,
+                            _isHeroIdentity: true,
                         });
                     }
                 }
+            }
+            if (priorityAvatars.length > 0) {
+                rawItems = [...priorityAvatars, ...rawItems];
             }
         }
     }
@@ -2072,14 +2168,14 @@ async function resolveActiveReferencePayloadList({
                 const dUrl = item.imagePath.startsWith('data:')
                     ? item.imagePath
                     : await urlToDataUrl(item.imagePath, signal, timeoutMs);
-                pushResolved(dUrl, item.description, item.name, item._matchSource || item.bookName, item.imagePath);
+                pushResolved(dUrl, item.description, item.name, item._matchSource || item.bookName, item.imagePath, Boolean(item._isHeroIdentity));
             } catch {
                 if (item.description) {
-                    pushResolved('', item.description, item.name, item._matchSource || item.bookName, item.imagePath);
+                    pushResolved('', item.description, item.name, item._matchSource || item.bookName, item.imagePath, Boolean(item._isHeroIdentity));
                 }
             }
         } else if (item.description) {
-            pushResolved('', item.description, item.name, item._matchSource || item.bookName, '');
+            pushResolved('', item.description, item.name, item._matchSource || item.bookName, '', Boolean(item._isHeroIdentity));
         }
     }
     return out;
@@ -2375,6 +2471,12 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
     const allowCharacters = typeof options === 'object' && options.allowCharacters !== undefined
         ? Boolean(options.allowCharacters)
         : true;
+    const sendCharAvatarOverride = typeof options === 'object' && options.sendCharAvatarOverride
+        ? String(options.sendCharAvatarOverride)
+        : 'sillyimages';
+    const sendUserAvatarOverride = typeof options === 'object' && options.sendUserAvatarOverride
+        ? String(options.sendUserAvatarOverride)
+        : 'sillyimages';
     const effectiveMatchText = allowCharacters === false
         ? ''
         : `${refMatchContext}\n${cleanPrompt}`;
@@ -2390,6 +2492,9 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         matchText: effectiveMatchText,
         maxRefs: effectiveMaxRefs,
         fusionBlendRefs,
+        allowCharacters,
+        sendCharAvatarOverride,
+        sendUserAvatarOverride,
         signal,
         timeoutMs,
     });
@@ -2398,12 +2503,11 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         : (maxModelRefs > 0
             ? resolvedRefs.filter((r) => Boolean(r.base64 && r.dataUrl)).slice(0, maxModelRefs)
             : []);
-    const refDescriptionsBlock = imgCfg.sendRefDescriptions !== false
-        ? resolvedRefs
-            .filter((r) => Boolean(r.description))
-            .map((r, idx) => `- Reference ${idx + 1}${(!safeFandomArtPrompt && r.label) ? ` (${r.label})` : ''}: ${r.description}`)
-            .join('\n')
-        : '';
+    const refDescriptionsBlock = resolvedRefs
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r }) => Boolean(r.description) && (r.isHeroIdentity || imgCfg.sendRefDescriptions !== false))
+        .map(({ r, idx }) => `- Attached Reference Image #${idx + 1}${(!safeFandomArtPrompt && r.label) ? ` (${r.label})` : ''}: ${r.description}`)
+        .join('\n');
 
     const apiType = imgCfg.apiType;
     const aspect = sanitizeAspectForProvider(rawAspect, apiType);
