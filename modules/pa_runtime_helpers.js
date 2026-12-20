@@ -1,8 +1,10 @@
+import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.7.0-beta-mxvk3v90';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.7.0-beta-mxvk3v90';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl } from './pab_core_utils.js?v=1.6.1-beta-mxvenbnp';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.6.1-beta-mxvenbnp';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.7.0-beta-mxvk3v90';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.7.0-beta-mxvk3v90';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -219,7 +221,10 @@ export function collectHonestSceneContext(mesId, {
             const storyShiftNotes = paGroups
                 .filter((g) => g && (g.sceneScope === 'new_scene' || (g.contextMode && g.contextMode !== 'none')))
                 .map((g) => {
-                    const note = String(g.hiddenDescription || '').trim();
+                    const fallbackStories = Array.isArray(g.images)
+                        ? g.images.map((im) => String(im?.storyCaption || '').trim()).filter(Boolean).join('\n\n')
+                        : '';
+                    const note = String(g.hiddenDescription || fallbackStories || '').trim();
                     return note ? `[Событие/Арт сцены (${g.title || 'Сцена'})]: ${note}` : '';
                 })
                 .filter(Boolean);
@@ -633,7 +638,7 @@ export async function injectArtbookIntoOutgoingPrompt(outgoingChatArray, stChatA
                 if (note) {
                     const prefix = g.sceneScope === 'new_scene'
                         ? `[РАЗВИТИЕ СЮЖЕТА (${g.title || 'Событие'})]`
-                        : `[Скрытое описание арта (${g.title || 'Арт'})]`;
+                        : `[Сюжет иллюстрации (${g.title || 'Арт'})]`;
                     textAdditions.push(`${prefix}: ${note}`);
                 }
             }
@@ -681,4 +686,299 @@ export async function injectArtbookIntoOutgoingPrompt(outgoingChatArray, stChatA
             targetOutMsg.content = parts;
         }
     }
+}
+
+export function sanitizeGroupRecordForSettingsDiet(g) {
+    if (!g || typeof g !== 'object') return g;
+    return {
+        ...g,
+        hiddenDescription: String(g.hiddenDescription || '').slice(0, 2600),
+        images: Array.isArray(g.images) ? g.images.map((im) => ({
+            url: im?.url || '',
+            caption: String(im?.caption || '').slice(0, 180),
+            resolvedAspect: String(im?.resolvedAspect || ''),
+            aspectRatio: String(im?.aspectRatio || ''),
+            charsInFrame: String(im?.charsInFrame || 'auto'),
+            blockAutoContinuity: Boolean(im?.blockAutoContinuity),
+            sentAsRefCount: Number(im?.sentAsRefCount) || 0,
+            storyCaption: String(im?.storyCaption || '').slice(0, 1800),
+            prompt: String(im?.prompt || '').slice(0, 3200),
+            matchContext: String(im?.matchContext || '').slice(0, 220),
+            error: String(im?.error || '').slice(0, 320),
+        })) : [],
+    };
+}
+
+export function isEligibleForComicAutoContinuity(g, root = null) {
+    if (!g || g.allowCharacters === false) return false;
+    const k = String(g.kind || '');
+    if (k === 'comic' || k === 'scene' || k === 'character' || k === 'sillyimages_import') return true;
+    if (k === 'item' || k === 'map' || k === 'location') return false;
+    if (g.isComic) return true;
+    if (k.startsWith('custom:')) {
+        const cb = (root?.customButtons || []).find((x) => x.id === k.slice(7));
+        return Boolean(cb && cb.allowCharacters !== false && ['comic', 'scene', 'concept'].includes(cb.buttonType));
+    }
+    return false;
+}
+
+export function findLatestChatArtForComicContinuity(beforeMesId = null, root = null) {
+    const ctx = getTavernContext();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const safeRoot = root || {};
+    const consumedSet = new Set(Array.isArray(safeRoot.consumedAutoRefUrls) ? safeRoot.consumedAutoRefUrls : []);
+    const startIdx = beforeMesId !== null && beforeMesId !== undefined ? Math.min(Number(beforeMesId), chat.length - 1) : chat.length - 1;
+    let bestPaHit = null;
+    for (let i = startIdx; i >= 0; i--) {
+        const gs = chat[i]?.extra?.pocket_artbook?.groups;
+        if (!Array.isArray(gs) || gs.length === 0) continue;
+        for (let gIdx = gs.length - 1; gIdx >= 0; gIdx--) {
+            if (!isEligibleForComicAutoContinuity(gs[gIdx], safeRoot)) continue;
+            const imgs = gs[gIdx]?.images || [];
+            for (let sIdx = imgs.length - 1; sIdx >= 0; sIdx--) {
+                const u = imgs[sIdx]?.url;
+                if (u && !imgs[sIdx]?.blockAutoContinuity && !(Number(imgs[sIdx]?.sentAsRefCount) >= 1) && !consumedSet.has(u)) {
+                    bestPaHit = { mesId: i, groupId: gs[gIdx].id, slotIdx: sIdx, url: u, label: gs[gIdx].title || 'Прошлый арт сцены', sourceTag: 'Авто-связка комикса' };
+                    break;
+                }
+            }
+            if (bestPaHit) break;
+        }
+        if (bestPaHit) break;
+    }
+    const siChatHits = extractSillyImagesFromChat(chat, startIdx).filter((h) => h?.url && !consumedSet.has(h.url));
+    const latestSi = siChatHits.length > 0 ? siChatHits[siChatHits.length - 1] : null;
+    if (latestSi && (!bestPaHit || latestSi.mesId > bestPaHit.mesId)) {
+        return { url: latestSi.url, label: 'Арт из чата (SillyImages)', sourceTag: 'Авто-преемственность из SillyImages' };
+    }
+    return bestPaHit;
+}
+
+export function isArtUrlBlockedByUser(url, root = null) {
+    if (!url) return false;
+    const chat = Array.isArray(getTavernContext()?.chat) ? getTavernContext().chat : [];
+    for (const m of chat) {
+        for (const g of (m?.extra?.pocket_artbook?.groups || [])) {
+            if ((g?.images || []).some((im) => im?.url === url && im.blockAutoContinuity)) return true;
+        }
+    }
+    for (const g of (root?.albumIndex || [])) {
+        if ((g?.images || []).some((im) => im?.url === url && im.blockAutoContinuity)) return true;
+    }
+    return false;
+}
+
+export function buildContextArtsPayloadForSlot(root, profileCfg, group, slotIdx) {
+    if (group?.allowCharacters === false) return [];
+    const meta = getActiveSessionMeta();
+    const out = (root?.pinnedContextArts || [])
+        .filter((p) => p?.url && (!p.chatId || !meta.chatId || p.chatId === meta.chatId) && (p.remainingUses === -1 || Number(p.remainingUses) > 0))
+        .map((p) => ({
+            url: p.url,
+            label: p.title || 'Выбранный арт чата',
+            sourceTag: p.remainingUses === -1 ? 'В Арт-гене (постоянно)' : `В Арт-гене (осталось: ${p.remainingUses})`,
+        }));
+    if ((group?.isComic || group?.kind === 'comic') && profileCfg?.comicAutoContinuity !== false) {
+        if (slotIdx > 0 && group?.images?.[slotIdx - 1]?.url) {
+            const prevUrl = group.images[slotIdx - 1].url;
+            if (!out.some((x) => x.url === prevUrl)) out.unshift({ url: prevUrl, label: `Предыдущий кадр (#${slotIdx})`, sourceTag: 'Авто-связка кадров комикса' });
+        } else if (out.length === 0 && group?.autoPrevChatArt?.url && !isArtUrlBlockedByUser(group.autoPrevChatArt.url, root)) {
+            out.push(group.autoPrevChatArt);
+        }
+    }
+    return out;
+}
+
+export function resolveEffectiveRefOptions(profileCfg, matchContextStr = '', allowCharacters = true) {
+    const explicitNoPeople = allowCharacters === false;
+    const extraSiEnabled = profileCfg.useExtraSiRefs !== false && profileCfg.imageRefMode !== 'off';
+    let refMode = extraSiEnabled ? (profileCfg.imageRefMode || 'auto_lorebook') : 'off';
+    let pickedUids = Array.isArray(profileCfg.pickedRefUids) ? [...profileCfg.pickedRefUids] : [];
+    if (explicitNoPeople) {
+        if (extraSiEnabled && ((refMode === 'pick_sillyimages' && pickedUids.length > 0) || profileCfg.refInstructionMode === 'style_only')) {
+            return { refMode: refMode === 'pick_sillyimages' ? 'pick_sillyimages' : refMode, pickedUids, refOverride: STYLE_ONLY_REF_INSTRUCTION, sendCharAvatarOverride: 'off', sendUserAvatarOverride: 'off' };
+        }
+        return { refMode: 'off', pickedUids: [], refOverride: '', sendCharAvatarOverride: 'off', sendUserAvatarOverride: 'off' };
+    }
+    if (refMode === 'auto_plus_picked') {
+        const autoHits = matchSillyImagesReferencesByText(profileCfg.imageSource || 'auto', matchContextStr, 40);
+        pickedUids = [...new Set([...pickedUids, ...autoHits.map((x) => x.uid)])];
+        refMode = pickedUids.length > 0 ? 'pick_sillyimages' : 'auto_lorebook';
+    }
+    const refOverride = profileCfg.refInstructionMode === 'style_only'
+        ? STYLE_ONLY_REF_INSTRUCTION
+        : (profileCfg.refInstructionMode === 'face_scene_clothes' ? SCENE_AWARE_REF_INSTRUCTION : '');
+    return {
+        refMode,
+        pickedUids,
+        refOverride,
+        sendCharAvatarOverride: profileCfg.sendCharAvatar !== false ? 'on' : 'off',
+        sendUserAvatarOverride: profileCfg.sendUserAvatar !== false ? 'on' : 'off',
+    };
+}
+
+export function resolveDataHideFlags(cfg, allowChars = true) {
+    const hideUserDef = !allowChars || cfg.sendUserDef === false;
+    const hideCharOnlyDef = !allowChars || cfg.sendCharDef === false;
+    const hideScenarioDef = cfg.sendScenarioDef === false;
+    const hideLorebooksDef = cfg.sendLorebooksDef === false;
+    return { hideUserDef, hideCharOnlyDef, hideScenarioDef, hideLorebooksDef, effectiveHideDefs: hideUserDef && hideCharOnlyDef && hideScenarioDef };
+}
+
+export async function copyTextSafe(text) {
+    const val = String(text || '');
+    if (!val) return false;
+    try {
+        if (navigator?.clipboard?.writeText) {
+            await navigator.clipboard.writeText(val);
+            return true;
+        }
+    } catch {}
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return Boolean(ok);
+    } catch {
+        return false;
+    }
+}
+
+export function getDraftStorageKey(mesId) {
+    const meta = getActiveSessionMeta();
+    return `pa_ref_draft_v1_${String(meta?.chatId || 'default').slice(0, 80)}_${mesId}`;
+}
+
+export function saveRefinementDraft(mesId, text) {
+    try {
+        const k = getDraftStorageKey(mesId);
+        if (String(text || '').trim()) globalThis.localStorage?.setItem(k, String(text));
+        else globalThis.localStorage?.removeItem(k);
+    } catch {}
+}
+
+export function readSavedRefinementDraft(mesId) {
+    try {
+        return String(globalThis.localStorage?.getItem(getDraftStorageKey(mesId)) || '');
+    } catch {
+        return '';
+    }
+}
+
+export function consumePinnedContextArtsAfterSuccessfulBatch(root, onSave = null) {
+    const meta = getActiveSessionMeta();
+    let changed = false;
+    for (const p of (root?.pinnedContextArts || [])) {
+        if (!p?.url) continue;
+        if (p.chatId && meta.chatId && p.chatId !== meta.chatId) continue;
+        if (Number(p.remainingUses) > 0) {
+            p.remainingUses -= 1;
+            changed = true;
+        }
+    }
+    if (changed) {
+        root.pinnedContextArts = (root.pinnedContextArts || []).filter((p) => p.remainingUses === -1 || Number(p.remainingUses) > 0);
+        if (typeof onSave === 'function') onSave();
+    }
+}
+
+export function markConsumedContextArtRefs(extraContextRefs, rootCfg, onSave = null) {
+    const sentUrls = new Set((Array.isArray(extraContextRefs) ? extraContextRefs : []).map((r) => r?.url).filter(Boolean));
+    if (sentUrls.size === 0 || !rootCfg) return;
+    if (!Array.isArray(rootCfg.consumedAutoRefUrls)) rootCfg.consumedAutoRefUrls = [];
+    for (const u of sentUrls) {
+        if (!rootCfg.consumedAutoRefUrls.includes(u)) rootCfg.consumedAutoRefUrls.push(u);
+    }
+    if (rootCfg.consumedAutoRefUrls.length > 60) {
+        rootCfg.consumedAutoRefUrls.splice(0, rootCfg.consumedAutoRefUrls.length - 60);
+    }
+    const chat = Array.isArray(getTavernContext()?.chat) ? getTavernContext().chat : [];
+    for (const m of chat) {
+        for (const g of (m?.extra?.pocket_artbook?.groups || [])) {
+            for (const im of (g?.images || [])) {
+                if (im?.url && sentUrls.has(im.url)) im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
+            }
+        }
+    }
+    for (const g of (rootCfg.albumIndex || [])) {
+        for (const im of (g?.images || [])) {
+            if (im?.url && sentUrls.has(im.url)) im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
+        }
+    }
+    if (typeof onSave === 'function') onSave();
+    void lastRequestDiagnostics;
+}
+
+export async function syncAlbumAndChatGroup(root, groupId, updater, saveRootFn, saveChatFn) {
+    let touched = false;
+    const hitAlb = (root?.albumIndex || []).find((g) => g.id === groupId);
+    if (hitAlb) { updater(hitAlb); touched = true; }
+    const chat = Array.isArray(getTavernContext()?.chat) ? getTavernContext().chat : [];
+    for (const m of chat) {
+        const hitChat = (m?.extra?.pocket_artbook?.groups || []).find((g) => g.id === groupId);
+        if (hitChat) { updater(hitChat); touched = true; }
+    }
+    if (touched) {
+        if (typeof saveRootFn === 'function') saveRootFn();
+        if (typeof saveChatFn === 'function') await saveChatFn();
+    }
+}
+
+export async function deleteGroupEverywhere(root, groupId, saveRootFn, saveChatFn) {
+    if (root && Array.isArray(root.albumIndex)) {
+        root.albumIndex = root.albumIndex.filter((g) => g.id !== groupId);
+    }
+    const chat = Array.isArray(getTavernContext()?.chat) ? getTavernContext().chat : [];
+    for (const m of chat) {
+        const box = m?.extra?.pocket_artbook;
+        if (Array.isArray(box?.groups)) {
+            box.groups = box.groups.filter((g) => g.id !== groupId);
+            box.activeIndex = Math.max(0, Math.min(box.activeIndex || 0, Math.max(0, box.groups.length - 1)));
+        }
+    }
+    if (typeof saveRootFn === 'function') saveRootFn();
+    if (typeof saveChatFn === 'function') await saveChatFn();
+}
+
+export async function importUnindexedSillyImagesFromChatToAlbum(root, saveRootFn) {
+    const ctx = getTavernContext();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    if (!chat.length || !root) return 0;
+    const meta = getActiveSessionMeta();
+    const siArts = extractSillyImagesFromChat(chat);
+    if (!siArts.length) return 0;
+    const existingUrls = new Set();
+    for (const g of (root.albumIndex || [])) {
+        for (const im of (g?.images || [])) if (im?.url) existingUrls.add(im.url);
+    }
+    let added = 0;
+    for (const hit of siArts) {
+        if (!hit.url || existingUrls.has(hit.url)) continue;
+        existingUrls.add(hit.url);
+        root.albumIndex.push({
+            id: `pag_si_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            createdAt: Date.now(),
+            chatId: meta.chatId,
+            characterKey: meta.characterKey,
+            characterName: meta.characterName || ctx?.name2 || 'SillyImages',
+            mesId: hit.mesId,
+            kind: 'sillyimages_import',
+            allowCharacters: true,
+            isComic: false,
+            sceneScope: 'from_scene',
+            title: `Арт чата #${hit.mesId} (SillyImages)`,
+            hiddenDescription: '',
+            contextMode: 'none',
+            images: [{ url: hit.url, caption: `Арт чата #${hit.mesId}`, storyCaption: '', prompt: hit.prompt || '', matchContext: '', error: '' }],
+        });
+        added++;
+    }
+    if (added > 0 && typeof saveRootFn === 'function') saveRootFn();
+    return added;
 }

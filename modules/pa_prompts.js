@@ -6,17 +6,13 @@ export const SCENE_AWARE_REF_INSTRUCTION = '[APPEARANCE REFERENCE RULE: Use the 
 
 export const ARTBOOK_BATCH_JSON_SCHEMA = {
     name: 'pocket_artbook_batch_v5',
-    description: 'Generates 1 to 4 distinct visual prompts, thorough story/visual descriptions, and optional per-frame story captions.',
+    description: 'Generates 1 to 4 distinct English visual prompts for the image generator, plus a unified story block strictly when advancing plot.',
     strict: false,
     returnInvalid: true,
     value: {
         type: 'object',
         properties: {
-            overall_title: { type: 'string', description: 'Short Russian title (2-6 words).' },
-            hidden_description: {
-                type: 'string',
-                description: 'THOROUGH, RICHLY DETAILED Russian visual & narrative description (150-320+ words, never brief!) capturing every concrete visual detail, outfit state, physical condition, prop, background detail, and spoken line/story shift so the RP AI never loses a single detail.',
-            },
+            overall_title: { type: 'string', description: 'Short title in the chat language (2-6 words).' },
             layout_signature: {
                 type: 'string',
                 description: 'Brief 4-8 word English summary of the chosen spatial composition / camera angle for anti-repeat memory.',
@@ -26,10 +22,10 @@ export const ARTBOOK_BATCH_JSON_SCHEMA = {
                 items: {
                     type: 'object',
                     properties: {
-                        caption: { type: 'string', description: 'Short Russian header for this artwork or frame.' },
+                        caption: { type: 'string', description: 'Short header for this artwork or frame.' },
                         story_caption: {
                             type: 'string',
-                            description: 'Fresh, immersive Russian literary mini-story or lore commentary shown beneath the image when Story Description is enabled (3-6 vivid original sentences — NEVER copy or repeat sentences verbatim from the chat message!). Leave empty string when disabled.',
+                            description: 'Unified story development block written STRICTLY in the roleplay chat language (Russian when chat is in Russian) with fresh actions, details, and spoken lines when Story Development mode is active. Omit when disabled.',
                         },
                         characters_in_frame: {
                             type: 'string',
@@ -48,32 +44,37 @@ export const ARTBOOK_BATCH_JSON_SCHEMA = {
                 },
             },
         },
-        required: ['overall_title', 'hidden_description', 'artworks'],
+        required: ['overall_title', 'artworks'],
     },
 };
 
-export function buildArtbookBatchJsonSchema(allowedRatios = []) {
+export function buildArtbookBatchJsonSchema(allowedRatios = [], { needStory = false } = {}) {
     const cleanRatios = Array.isArray(allowedRatios) && allowedRatios.length > 0
         ? allowedRatios.map((x) => String(x || '').trim()).filter(Boolean)
         : ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+    const itemProps = { ...ARTBOOK_BATCH_JSON_SCHEMA.value.properties.artworks.items.properties };
+    if (!needStory) {
+        delete itemProps.story_caption;
+    }
+    itemProps.aspect_ratio = {
+        type: 'string',
+        enum: cleanRatios,
+        description: `Chosen frame aspect ratio strictly from the active image model's supported list: ${cleanRatios.join(', ')}.`,
+    };
+    const itemRequired = needStory ? ['caption', 'story_caption', 'visual_prompt'] : ['caption', 'visual_prompt'];
     return {
         ...ARTBOOK_BATCH_JSON_SCHEMA,
         value: {
             ...ARTBOOK_BATCH_JSON_SCHEMA.value,
             properties: {
-                ...ARTBOOK_BATCH_JSON_SCHEMA.value.properties,
+                overall_title: ARTBOOK_BATCH_JSON_SCHEMA.value.properties.overall_title,
+                layout_signature: ARTBOOK_BATCH_JSON_SCHEMA.value.properties.layout_signature,
                 artworks: {
                     ...ARTBOOK_BATCH_JSON_SCHEMA.value.properties.artworks,
                     items: {
                         ...ARTBOOK_BATCH_JSON_SCHEMA.value.properties.artworks.items,
-                        properties: {
-                            ...ARTBOOK_BATCH_JSON_SCHEMA.value.properties.artworks.items.properties,
-                            aspect_ratio: {
-                                type: 'string',
-                                enum: cleanRatios,
-                                description: `Chosen frame aspect ratio strictly from the active image model's supported list: ${cleanRatios.join(', ')}.`,
-                            },
-                        },
+                        properties: itemProps,
+                        required: itemRequired,
                     },
                 },
             },
@@ -228,7 +229,6 @@ const CORE_DIRECTOR_RULES = [
     '2. CAMERA, CROP & ANTI-TEMPLATE VARIETY: Invent a genuinely fresh spatial composition, camera angle, viewing height, and exact frame crop tailored to this exact moment and distinct from recently used layouts — describe ONLY anatomy, garments, and details that physically fall inside your chosen frame crop.',
     '3. MULTI-ART SERIES (WHEN COUNT > 1): Every requested artwork MUST show a genuinely different angle, card, page, sub-focus, or sequential beat — NEVER produce duplicate or near-identical prompts!',
     '4. STRICT STYLE SEPARATION & META-TAG HYGIENE: Keep rendering brushwork/medium neutral so the external style preset controls paint/render texture, EXCEPT when structural layout words (multi-panel comic page, panel borders, gutters, speech bubbles, concept sheet sub-views) are required by the selected mode below. When user refining prompts contain meta-rules, framing directives, or XML tags, OBEY their creative/framing instructions completely, and NEVER copy the XML tags, raw tag names, rule titles, or negative meta-words verbatim into the visual prompt — translate their intent directly into positive visual staging!',
-    '5. RICH, UNABRIDGED HIDDEN MEMORY NOTE (MANDATORY): Write a thorough, vivid, high-detail Russian canon note (150-320+ words) covering EVERY concrete visual detail depicted across the artwork(s) AND every spoken dialogue line / plot shift so the RP narrator retains 100% of the story and dialogues even when images are not attached to chat!',
 ].join('\n');
 
 export function resolveBuiltinAllowCharacters(actionKind) {
@@ -251,7 +251,7 @@ export function buildArtbookPresetCorrectionPrompt({
     if (isRefinementDoctor) {
         lines.push('- Output ONLY [[PA_CAPTION]]...[[/PA_CAPTION]] and [[PA_PROMPT]]...[[/PA_PROMPT]] (100% English visual prompt inside [[PA_PROMPT]], zero JSON!).');
     } else {
-        lines.push(`- Output ONLY the exact tags [[PA_TITLE]], [[PA_LAYOUT]], [[PA_NOTE]], and [[PA_ART]] (containing [[PA_CAPTION]], [[PA_CHARS]], [[PA_ASPECT]], ${wantVisibleStory ? '[[PA_STORY]], ' : ''}and 100% English [[PA_PROMPT]]) — zero JSON and zero text outside tags!`);
+        lines.push(`- Output ONLY the exact tags [[PA_TITLE]], [[PA_LAYOUT]], and [[PA_ART]] (containing [[PA_CAPTION]], [[PA_CHARS]], [[PA_ASPECT]], ${wantVisibleStory ? '[[PA_STORY]], ' : ''}and 100% English [[PA_PROMPT]]) — zero JSON, zero separate scene retellings, and zero text outside tags!`);
     }
     return lines.join('\n');
 }
@@ -305,7 +305,7 @@ export function buildInstantArtbookTask({
     const effectiveIsPureScene = actionKind === 'scene' || (Boolean(cbPrompt) && cbType === 'scene');
 
     const isComicArtPlusStory = effectiveIsComic && comicDelivery === 'art_plus_story';
-    const wantVisibleStory = Boolean(withStoryCaption || isComicArtPlusStory);
+    const wantVisibleStory = Boolean(sceneScope === 'new_scene' || isComicArtPlusStory || withStoryCaption);
     const isPresetMode = transportMode === 'prefill_user_msg';
 
     const safeCount = Math.max(1, Math.min(4, Number(artCount) || 1));
@@ -378,7 +378,7 @@ export function buildInstantArtbookTask({
         lines.push([
             '### TEMPORAL & NARRATIVE MODE: STORY DEVELOPMENT / NEW SCENE (РАЗВИТИЕ СЮЖЕТА)',
             'Do NOT merely repeat what already happened in the last message! Advance the plot forward into a vivid new beat, event, reaction, or dialogue exchange (guided by user refinement if provided).',
-            'MANDATORY DIALOGUES & EVENTS IN HIDDEN MEMORY NOTE: Because the player may advance the story through this artwork or comic WITHOUT attaching the image file itself to chat, write a rich, complete Russian canon record (160-320+ words) containing the exact new events, state changes, props, AND all spoken character dialogue lines / exchanges that take place in this new scene or comic!',
+            'MANDATORY DIALOGUES & EVENTS IN UNIFIED STORY BLOCK: Write ONE unified, immersive story block beneath the artwork STRICTLY in the primary language of the roleplay chat (Russian when chat is in Russian; 5-9 vivid sentences) containing the exact new events, actions, state changes, AND all spoken character dialogue lines / exchanges so both the player reading it and the RP narrator in chat memory receive 100% of the plot progression!',
         ].join('\n'));
     } else {
         lines.push([
@@ -386,9 +386,7 @@ export function buildInstantArtbookTask({
             effectiveAllowChars
                 ? 'Ground the visual depiction faithfully in the current roleplay scene above, preserving characters\' exact current clothing, physical state, and props.'
                 : 'Ground the object, map, or environment faithfully in the current roleplay scene above with ZERO people or characters present.',
-            effectiveIsComic
-                ? 'In the hidden memory note (150-300+ words in Russian), record every concrete visual detail, outfit state, expression, action, AND every spoken line / thought bubble appearing in the comic panels so zero dialogue or visual detail is ever lost!'
-                : 'In the hidden memory note (150-300+ words in Russian), write a thorough, comprehensive description of every concrete visual and narrative detail depicted across the artwork(s) so zero details are lost!',
+            'ZERO REDUNDANT SCENE RETELLING: Do NOT write any separate Russian prose description or scene summary — invest 100% of your output into the English visual_prompt!',
         ].join('\n'));
     }
 
@@ -466,10 +464,12 @@ export function buildInstantArtbookTask({
 
     if (wantVisibleStory) {
         lines.push([
-            '\n### VISIBLE STORY / LORE BLOCK BENEATH EACH ARTWORK (ENABLED — ANTI-COPYPASTE RULE!):',
-            effectiveIsConcept
-                ? 'For EACH artwork, write a rich, atmospheric Russian literary lore & visual breakdown (3-6 vivid original sentences) illuminating the details or world lore shown on this sheet.'
-                : 'For EACH artwork, write an immersive, atmospheric Russian literary mini-story block (4-7 vivid sentences in real fiction format bringing this exact frame alive).',
+            '\n### UNIFIED STORY BLOCK BENEATH ARTWORK (ENABLED — ANTI-COPYPASTE RULE!):',
+            sceneScope === 'new_scene'
+                ? 'Write a vivid, immersive story continuation in the primary language of the roleplay chat (Russian when chat is in Russian) depicting the new actions, emotional beats, and spoken dialogue lines occurring in this frame — readable directly by the player and passed into chat memory.'
+                : (effectiveIsConcept
+                    ? 'For EACH artwork, write a rich, atmospheric literary lore & visual breakdown in the chat language (3-6 vivid original sentences) illuminating the details or world lore shown on this sheet.'
+                    : 'For EACH artwork, write an immersive, atmospheric literary mini-story block in the chat language (4-7 vivid sentences in real fiction format bringing this exact frame alive).'),
             'STRICT ANTI-COPYPASTE LAW: NEVER copy-paste, quote verbatim, or mechanically rehash sentences from the existing chat message! Write fresh, original literary prose from a vivid storytelling angle!',
         ].join('\n'));
     }
@@ -504,14 +504,13 @@ export function buildInstantArtbookTask({
         lines.push([
             '\n### STRICT TAGGED OUTPUT FORMAT (PLAIN TAGS ONLY — DO NOT USE JSON!):',
             'Output strictly using these exact bracket tags (repeat [[PA_ART]]...[[/PA_ART]] for each requested artwork):',
-            '[[PA_TITLE]]Короткое название на русском[[/PA_TITLE]]',
+            '[[PA_TITLE]]Короткое название на языке чата[[/PA_TITLE]]',
             '[[PA_LAYOUT]]4-8 word English summary of spatial layout / camera angle[[/PA_LAYOUT]]',
-            '[[PA_NOTE]]Подробное русское описание сцены, одежды, всех деталей и прозвучавших диалогов (150-320+ слов) для Альбома и памяти чата[[/PA_NOTE]]',
             '[[PA_ART]]',
-            '[[PA_CAPTION]]Короткий заголовок кадра на русском[[/PA_CAPTION]]',
+            '[[PA_CAPTION]]Короткий заголовок кадра[[/PA_CAPTION]]',
             `[[PA_CHARS]]${!effectiveAllowChars ? 'none' : 'both | char_only | user_only | none'}[[/PA_CHARS]]`,
             `[[PA_ASPECT]]${(requestedAspectRatio && requestedAspectRatio !== 'ai_auto' && requestedAspectRatio !== 'native') ? requestedAspectRatio : (allowedRatios.includes('2:3') ? '2:3' : (allowedRatios[0] || '1:1'))}[[/PA_ASPECT]]`,
-            ...(wantVisibleStory ? ['[[PA_STORY]]Живой авторский художественный рассказ или лор-описание под артом на русском (без копипасты сообщения чата!)[[/PA_STORY]]'] : []),
+            ...(wantVisibleStory ? ['[[PA_STORY]]Живой сюжетный блок (новые действия и реплики без копипасты сообщения чата!)[[/PA_STORY]]'] : []),
             '[[PA_PROMPT]]Complete, densely detailed English visual prompt for the image generator obeying all Mandatory Refining Rules[[/PA_PROMPT]]',
             '[[/PA_ART]]',
         ].join('\n'));
@@ -531,7 +530,7 @@ export function buildInstantArtbookTask({
 
     const jsonSystem = [
         CORE_DIRECTOR_RULES,
-        `6. Return valid JSON with keys {"overall_title": "...", "hidden_description": "...", "layout_signature": "...", "artworks": [{"caption": "...", ${wantVisibleStory ? '"story_caption": "...", ' : ''}"visual_prompt": "..."}]}.`,
+        `5. Return valid JSON with keys {"overall_title": "...", "layout_signature": "...", "artworks": [{"caption": "...", ${wantVisibleStory ? '"story_caption": "...", ' : ''}"characters_in_frame": "...", "aspect_ratio": "...", "visual_prompt": "..."}]}.`,
     ].join('\n');
 
     return {

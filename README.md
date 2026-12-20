@@ -1,4 +1,4 @@
-# Pocket Artbook — v1.6.1-beta 🎨📖
+# Pocket Artbook — v1.7.0-beta 🎨📖
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 
@@ -21,7 +21,7 @@ An atmospheric, mobile- and desktop-friendly visual scene, concept-art almanac, 
 - **Outfit Continuity (`1x · 2x · 3x · 5x · Always`) & Seamless SillyImages Synergy:**
   - Pin any rendered artwork to feed into upcoming generations so the artist remembers torn/changed clothes and lighting; Comics feature automatic frame-to-frame & chat-art continuity (including artworks generated directly by `SillyImages`), plus one-click import of `SillyImages` chat artworks into the **Album** and native `sendCharAvatar` / `sendUserAvatar` support.
 - **Smart Chat Memory (`Auto` by Default) & Full Album Control:**
-  - `From Scene` spends **0 extra chat tokens** by default, while `Story Development` advances the plot and automatically attaches a rich canon memory note (including all spoken comic/scene dialogues) to chat context.
+  - `From Scene` generates pure visual prompts with **zero redundant prose retellings** (saving ~50% output tokens) and renders as a **clean book illustration in chat** with a compact corner drawer (`Refine`, `Regenerate`, `Prompt`, `Outfit Continuity`, and a 1-click `Show Photo to Bot` Vision toggle). `Story Development` advances the plot with one unified story block shown beneath the artwork and passed to chat memory.
   - Inspect, copy, or hand-edit English visual prompts on any rendered frame, browse 15 curated dark & light paper themes, and manage Per-Chat or Named Settings Presets.
 
 ---

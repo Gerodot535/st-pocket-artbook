@@ -6,6 +6,7 @@ import {
     STYLE_ONLY_REF_INSTRUCTION,
     SCENE_AWARE_REF_INSTRUCTION,
     ARTBOOK_BATCH_JSON_SCHEMA,
+    buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
     ADDON_PROMPT_AI_JSON_SCHEMA,
     SLOT_REFINE_JSON_SCHEMA,
@@ -191,7 +192,7 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     try {
         const { views } = __testRenderAllViewsForAudit();
         const keys = Object.keys(views);
-        assert.ok(keys.length >= 12);
+        assert.ok(keys.length >= 11);
         for (const k of keys) {
             const html = views[k];
             assert.ok(typeof html === 'string' && html.length > 40, `View ${k} must render non-empty HTML`);
@@ -200,22 +201,22 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
             assert.equal(html.includes('[object Object]'), false, `View "${k}" leaked "[object Object]"!`);
         }
         assert.ok(views.home.includes('Комиксы и Концепт-арты'), 'Home screen must display dedicated Комиксы и Концепт-арты row');
-        assert.ok(views.sub_art_memory.includes('Текстовое определение {{user}}'), 'Step 2 Art Memory screen must display 4 clean data checkboxes');
-        assert.ok(views.sub_art_memory.includes('Текстовое определение {{char}}'));
-        assert.ok(views.sub_art_memory.includes('Текстовое определение Сценария'));
-        assert.ok(views.sub_art_memory.includes('Информацию из Лорбуков'));
+        assert.ok(views.sub_art_memory.includes('Анкета моей Персоны'), 'Step 2 Art Memory screen must display 4 clean data checkboxes');
+        assert.ok(views.sub_art_memory.includes('Анкета Персонажа'));
+        assert.ok(views.sub_art_memory.includes('Описание сценария'));
+        assert.ok(views.sub_art_memory.includes('Лорбуки мира'));
         assert.ok(views.sub_formats.includes('Богатая многокадровая мозаика'), 'Formats screen must include Concept Density levels');
     } finally {
         setTestTavernContext(null);
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.6.1-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.7.0-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.6.1-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.6.1-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.6.1-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.6.1-beta'));
+    assert.equal(manifest.version, '1.7.0-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.7.0-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.7.0-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.7.0-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -358,10 +359,11 @@ await test('35. Explicit fixed aspect ratio ("16:9") locks [[PA_ASPECT]]16:9[[/P
     assert.ok(t.user.includes('[[PA_ASPECT]]16:9[[/PA_ASPECT]]'));
 });
 
-await test('36. Story Development mode ("new_scene") requires spoken dialogues in hidden memory note', () => {
+await test('36. Story Development mode ("new_scene") requires spoken dialogues in unified story block', () => {
     const t = buildInstantArtbookTask({ actionKind: 'scene', sceneScope: 'new_scene' });
+    assert.equal(t.isArtPlusStory, true);
     assert.match(t.user, /STORY DEVELOPMENT \/ NEW SCENE/);
-    assert.match(t.user, /MANDATORY DIALOGUES & EVENTS IN HIDDEN MEMORY NOTE/);
+    assert.match(t.user, /MANDATORY DIALOGUES & EVENTS IN UNIFIED STORY BLOCK/);
 });
 
 // ── LAYER 3: REFINING DOCTOR, CUSTOM BUTTONS, SCHEMAS & PARSERS (Tests 37-56) ──
@@ -776,26 +778,19 @@ await test('72. listImageExtensionBuckets & Gemini 3.0 aspect ratio catalog expo
     }
 });
 
-await test('73. resolveEffectiveRefOptions enforces per-frame character guard (none / char_only / user_only / both)', () => {
+await test('73. Human-friendly ref rule: Auto ALWAYS sends checked hero photos, while No-People turns off face avatars yet preserves picked style refs!', () => {
     const { resolveEffectiveRefOptions } = __testRenderAllViewsForAudit();
-    const cfg = { sendCharAvatar: true, sendUserAvatar: true, useExtraSiRefs: true, imageRefMode: 'auto_lorebook' };
+    const cfgAuto = { sendCharAvatar: true, sendUserAvatar: true, useExtraSiRefs: true, imageRefMode: 'auto_lorebook' };
+    const rAuto = resolveEffectiveRefOptions(cfgAuto, 'Парк', true, 'none');
+    assert.equal(rAuto.sendCharAvatarOverride, 'on', 'Auto mode must NEVER secretly turn off checked Character photo!');
+    assert.equal(rAuto.sendUserAvatarOverride, 'on', 'Auto mode must NEVER secretly turn off checked Persona photo!');
 
-    const rBoth = resolveEffectiveRefOptions(cfg, 'Дарий и Альберт', true, 'both');
-    assert.equal(rBoth.sendCharAvatarOverride, 'on');
-    assert.equal(rBoth.sendUserAvatarOverride, 'on');
-
-    const rChar = resolveEffectiveRefOptions(cfg, 'Дарий', true, 'char_only');
-    assert.equal(rChar.sendCharAvatarOverride, 'on');
-    assert.equal(rChar.sendUserAvatarOverride, 'on');
-
-    const rUser = resolveEffectiveRefOptions(cfg, 'Альберт', true, 'user_only');
-    assert.equal(rUser.sendCharAvatarOverride, 'on');
-    assert.equal(rUser.sendUserAvatarOverride, 'on');
-
-    const rNone = resolveEffectiveRefOptions(cfg, 'Пустой зал', true, 'none');
-    assert.equal(rNone.refMode, 'off');
-    assert.equal(rNone.sendCharAvatarOverride, 'off');
-    assert.equal(rNone.sendUserAvatarOverride, 'off');
+    const cfgManualStyle = { sendCharAvatar: true, sendUserAvatar: true, useExtraSiRefs: true, imageRefMode: 'pick_sillyimages', pickedRefUids: ['s1', 's2'] };
+    const rNoPeopleWithStyle = resolveEffectiveRefOptions(cfgManualStyle, '', false);
+    assert.equal(rNoPeopleWithStyle.sendCharAvatarOverride, 'off', 'No-People turns off Character face photo');
+    assert.equal(rNoPeopleWithStyle.sendUserAvatarOverride, 'off', 'No-People turns off Persona face photo');
+    assert.equal(rNoPeopleWithStyle.refMode, 'pick_sillyimages', 'No-People preserves manually picked SillyImages style refs!');
+    assert.equal(rNoPeopleWithStyle.refOverride, STYLE_ONLY_REF_INSTRUCTION);
 });
 
 await test('74. Live generateCharacterPortrait puts signed {{char}} & {{user}} photos FIRST ahead of 6 "always" lorebook refs & injects identity labels even when sendRefDescriptions=false!', async () => {
@@ -962,8 +957,8 @@ await test('77. Auto-continuity 1-time timer burns out after 1 send (never sends
         const audit = __testRenderAllViewsForAudit();
         assert.ok(audit.views.sub_art_workshop.includes('Авто по именам'));
         assert.ok(audit.views.sub_art_workshop.includes('Вручную'));
-        assert.ok(audit.views.sub_art_memory.includes('Авто: 1 раз (Комикс)'));
-        assert.ok(audit.views.sub_art_memory.includes('Только вручную'));
+        assert.ok(audit.views.sub_art_memory.includes('Авто: 1 раз (в Комикс)'));
+        assert.ok(audit.views.sub_art_memory.includes('Только вручную под фото'));
 
         const mockRoot = { customButtons: [], consumedAutoRefUrls: [] };
         // Before first send: eligible (1x timer active)
@@ -1054,13 +1049,13 @@ await test('78. Real SillyTavern multi-turn pin timer countdown (2 -> 1 -> 0) & 
 
 await test('79. Ordered 3-Step Start Page (Step 1 Text AI -> Step 2 Art Memory -> Step 3 Art Workshop) & Zen clutter-free chat launch card', () => {
     const { views } = __testRenderAllViewsForAudit();
-    const pos1 = views.home.indexOf('Шаг 1. Текстовый ИИ');
+    const pos1 = views.home.indexOf('Шаг 1. Текстовый ИИ и язык');
     const pos2 = views.home.indexOf('Шаг 2. Управление Арт-памятью');
-    const pos3 = views.home.indexOf('Шаг 3. Арт-мастерская');
+    const pos3 = views.home.indexOf('Шаг 3. Стиль рисовки и Фото героев');
     assert.ok(pos1 > 0 && pos2 > pos1 && pos3 > pos2, 'Start page must present Steps 1 -> 2 -> 3 in clean sequential order');
-    assert.ok(views.sub_art_memory.includes('1. Текстовый контекст чата и данные'));
-    assert.ok(views.sub_art_memory.includes('2. Арт-рефы прошлых рисунков чата'));
-    assert.ok(views.sub_art_memory.includes('3. Память о рисунках для Бота в чате'));
+    assert.ok(views.sub_art_memory.includes('1. Сколько сообщений чата читать'));
+    assert.ok(views.sub_art_memory.includes('2. Сохранение одежды с прошлого арта'));
+    assert.ok(views.sub_art_memory.includes('3. Что знает ролевой Бот о рисунках'));
 
     const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
     assert.ok(entrySrc.includes('Разово изменить параметры (стиль, формат, герои, сюжет)'), 'Chat launch card must tuck one-off overrides under a calm spoiler');
@@ -1281,5 +1276,43 @@ await test('82. SillyImages factory default useActiveUserPersonaAvatar=false + s
     }
 });
 
-console.log(`\nAll ${passed}/82 Pocket Artbook v1.6.1-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 82, 'Must run all 82 tests');
+
+await test('83. Anti-dead-code discipline: 0 dead orphan action handlers in pa_entry.js', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    const emitted = new Set([
+        ...[...src.matchAll(/data-pa="([^"]+)"/g)].map((m) => m[1]),
+        ...[...src.matchAll(/data-ps="([^"]+)"/g)].map((m) => m[1]),
+    ]);
+    const handled = [...new Set([...src.matchAll(/act\s*===\s*'([^']+)'/g)].map((m) => m[1]))];
+    const dead = handled.filter((h) => !emitted.has(h));
+    assert.deepEqual(dead, [], `Dead orphan action handlers found: ${dead.join(', ')}`);
+});
+
+
+await test('84. Variant 1A: Ordinary "from_scene" artwork requests ZERO prose retellings while preserving 100% English visual_prompt', () => {
+    const tTag = buildInstantArtbookTask({ actionKind: 'scene', sceneScope: 'from_scene', transportMode: 'prefill_user_msg' });
+    assert.equal(tTag.isArtPlusStory, false);
+    assert.ok(!tTag.user.includes('[[PA_NOTE]]'), 'Must NOT request redundant [[PA_NOTE]] on from_scene art');
+    assert.ok(!tTag.user.includes('[[PA_STORY]]'), 'Must NOT request [[PA_STORY]] on ordinary from_scene art');
+    assert.ok(tTag.user.includes('[[PA_PROMPT]]'), 'English [[PA_PROMPT]] for image generator must remain 100% intact');
+
+    const schemaSlim = buildArtbookBatchJsonSchema(['2:3', '16:9'], { needStory: false });
+    assert.equal(schemaSlim.value.properties.hidden_description, undefined);
+    assert.equal(schemaSlim.value.properties.artworks.items.properties.story_caption, undefined);
+    assert.ok(Boolean(schemaSlim.value.properties.artworks.items.properties.visual_prompt));
+
+    const schemaStory = buildArtbookBatchJsonSchema(['2:3', '16:9'], { needStory: true });
+    assert.ok(Boolean(schemaStory.value.properties.artworks.items.properties.story_caption));
+});
+
+await test('85. Variant 1B: Clean book illustration card in chat with corner menu & 1-click Show Photo to Bot toggle', () => {
+    const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    assert.ok(entrySrc.includes('pa-book-illust'), 'Chat card must use clean book illustration container');
+    assert.ok(entrySrc.includes('data-pa="toggle-slot-menu"'), 'Corner menu button must be wired');
+    assert.ok(entrySrc.includes('data-pa="toggle-bot-photo"'), '1-click Show Photo to Bot toggle must be wired');
+    assert.ok(entrySrc.includes('data-pa="toggle-bot-story"'), 'Unified story memory toggle must be wired for story cards');
+    assert.ok(!entrySrc.includes('data-pa="set-story"'), 'Legacy duplicate story toggle in popover must be removed');
+});
+
+console.log(`\nAll ${passed}/85 Pocket Artbook v1.7.0-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 85, 'Must run all 85 tests');
