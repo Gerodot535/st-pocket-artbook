@@ -1,10 +1,10 @@
-import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.7.0-beta-mxvk3v90';
-import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.7.0-beta-mxvk3v90';
+import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.7.0-beta-mxvm0mro';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.7.0-beta-mxvm0mro';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.7.0-beta-mxvk3v90';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.7.0-beta-mxvk3v90';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.7.0-beta-mxvm0mro';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.7.0-beta-mxvm0mro';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;

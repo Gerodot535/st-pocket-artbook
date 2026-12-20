@@ -5,7 +5,7 @@ import {
     getTavernContext,
     lastRequestDiagnostics,
     sanitizePayloadStringForLog,
-} from './pab_core_utils.js?v=1.7.0-beta-mxvk3v90';
+} from './pab_core_utils.js?v=1.7.0-beta-mxvm0mro';
 
 // Macros that always represent dynamic last-message pointers (replaced by Pocket Artbook's exact N-message slice)
 const ALWAYS_CHAT_POINTER_MACRO_RE = /\{\{\s*(?:lastMessage|lastCharMessage|lastUserMessage|lastMessageId)\s*\}\}/gi;

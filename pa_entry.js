@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.7.0-beta-mxvk3v90';
+} from './modules/pab_core_utils.js?v=1.7.0-beta-mxvm0mro';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.7.0-beta-mxvk3v90';
+} from './modules/pab_art_engine.js?v=1.7.0-beta-mxvm0mro';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.7.0-beta-mxvk3v90';
+} from './modules/pab_llm_runner.js?v=1.7.0-beta-mxvm0mro';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -34,7 +34,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.7.0-beta-mxvk3v90';
+} from './modules/pa_prompts.js?v=1.7.0-beta-mxvm0mro';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -59,7 +59,7 @@ import {
     syncAlbumAndChatGroup as syncAlbumAndChatGroupCore,
     deleteGroupEverywhere as deleteGroupEverywhereCore,
     importUnindexedSillyImagesFromChatToAlbum as importSiArtsCore,
-} from './modules/pa_runtime_helpers.js?v=1.7.0-beta-mxvk3v90';
+} from './modules/pa_runtime_helpers.js?v=1.7.0-beta-mxvm0mro';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -92,6 +92,8 @@ const ICONS = {
     right: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>`,
     refresh: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><polyline points="21 3 21 8 16 8"/></svg>`,
     eye: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+    chevDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`,
+    chevUp: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>`,
     clip: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
     spin: `<svg class="pa-spin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2a10 10 0 0 1 10 10"/><path d="M12 22a10 10 0 0 1-10-10" opacity="0.28"/></svg>`,
 };
@@ -1269,11 +1271,11 @@ function mountSingleBotMessage(mesEl) {
                         const storyEditOpen = runtime.openHiddenDescGroupId === slotKey;
                         const activePin = (root.pinnedContextArts || []).find((p) => p.url && p.url === im.url && (p.remainingUses === -1 || p.remainingUses > 0));
 
-                        const resolvedStoryText = String(
+                        const visibleStoryUnderArt = String(
                             im.storyCaption
                             || ((activeGroup.sceneScope === 'new_scene' || activeGroup.isArtPlusStory) && totalImgs === 1 ? (activeGroup.hiddenDescription || '') : '')
                         ).trim();
-                        const hasStoryBlock = Boolean(activeGroup.sceneScope === 'new_scene' || activeGroup.isArtPlusStory || resolvedStoryText);
+                        const editableDescText = String(im.storyCaption || (sIdx === 0 ? (activeGroup.hiddenDescription || '') : '')).trim();
 
                         const manualPromptDrawerHtml = editOpen ? `
                             <div class="pa-slot-ai-drawer">
@@ -1293,11 +1295,11 @@ function mountSingleBotMessage(mesEl) {
                             </div>
                         ` : '';
 
-                        const storyCapHtml = resolvedStoryText ? `
+                        const storyCapHtml = visibleStoryUnderArt ? `
                             <div class="pa-frame-story-cap">
                                 ${activeGroup.sceneScope === 'new_scene' ? '<span class="pa-scope-tag">Развитие сюжета</span>' : ''}
                                 ${(im.caption && im.caption !== activeGroup.title) ? `<span class="pa-frame-story-head">${esc(im.caption)}</span>` : ''}
-                                <div style="margin-top:3px">${esc(resolvedStoryText)}</div>
+                                <div style="margin-top:3px">${esc(visibleStoryUnderArt)}</div>
                             </div>
                         ` : '';
 
@@ -1338,66 +1340,61 @@ function mountSingleBotMessage(mesEl) {
                             <div class="pa-slot-wrap">
                                 <div class="pa-book-media">
                                     <img src="${esc(im.url)}" data-pa-zoom="${esc(im.url)}" data-pa-ztitle="${esc(im.caption || activeGroup.title)}" alt="${esc(im.caption || '')}" loading="lazy" />
-                                    ${(groups.length > 1 && sIdx === 0) ? `
-                                        <div class="pa-corner-pager">
-                                            <button type="button" class="pa-corner-nav" data-pa="prev-grp" title="Предыдущий вариант">${ICONS.left}</button>
-                                            <span>${activeIdx + 1}/${groups.length}</span>
-                                            <button type="button" class="pa-corner-nav" data-pa="next-grp" title="Следующий вариант">${ICONS.right}</button>
-                                        </div>
-                                    ` : ''}
-                                    <div class="pa-corner-bar">
-                                        ${photoSentToBot ? `<span class="pa-corner-badge" title="Фото видно ролевому Боту">${ICONS.eye}</span>` : ''}
-                                        <button type="button" class="pa-corner-btn ${menuOpen ? 'pa-on' : ''}" data-pa="toggle-slot-menu" data-sidx="${sIdx}" title="Меню иллюстрации">
-                                            ${menuOpen ? ICONS.close : ICONS.pen}
-                                        </button>
-                                    </div>
                                 </div>
                                 ${storyCapHtml}
+                                <button type="button" class="pa-art-spoiler-bar ${menuOpen ? 'pa-on' : ''}" data-pa="toggle-slot-menu" data-sidx="${sIdx}">
+                                    <span class="pa-art-spoiler-title">${esc(activeGroup.title || 'Иллюстрация')}${groups.length > 1 ? ` (${activeIdx + 1}/${groups.length})` : ''}${totalImgs > 1 ? ` · Кадр ${sIdx + 1}/${totalImgs}` : ''}</span>
+                                    <span class="pa-art-spoiler-right">
+                                        ${(photoSentToBot || storySentToBot) ? `<span class="pa-art-spoiler-eye" title="Видно ролевому Боту">${ICONS.eye}</span>` : ''}
+                                        <span>Настройки</span>
+                                        ${menuOpen ? ICONS.chevUp : ICONS.chevDown}
+                                    </span>
+                                </button>
                                 ${menuOpen ? `
                                     <div class="pa-book-drawer">
                                         <div class="pa-book-drawer-head">
-                                            <div class="pa-book-drawer-title">
-                                                ${esc(activeGroup.title || 'Иллюстрация')}${totalImgs > 1 ? ` · Кадр ${sIdx + 1}/${totalImgs}` : ''}
+                                            <div style="display:inline-flex;gap:5px;align-items:center">
+                                                ${groups.length > 1 ? `
+                                                    <button type="button" class="pa-mini-btn" data-pa="prev-grp" title="Предыдущий вариант">${ICONS.left}</button>
+                                                    <span class="ps-sub">${activeIdx + 1} из ${groups.length}</span>
+                                                    <button type="button" class="pa-mini-btn" data-pa="next-grp" title="Следующий вариант">${ICONS.right}</button>
+                                                ` : `<span class="ps-sub">Управление иллюстрацией</span>`}
                                             </div>
                                             <div style="display:inline-flex;gap:5px;flex-shrink:0;align-items:center">
-                                                <button type="button" class="pa-mini-btn" data-pa="open-album">Альбом</button>
+                                                <button type="button" class="pa-mini-btn" data-pa="open-album">Открыть Альбом</button>
                                                 <button type="button" class="pa-mini-btn" data-pa="del-grp" style="${runtime.confirmDeleteGroupId === activeGroup.id ? 'border-color:#ef7b7b;color:#f5b5b5' : ''}">
-                                                    ${ICONS.trash}<span>${runtime.confirmDeleteGroupId === activeGroup.id ? 'Убрать?' : ''}</span>
+                                                    ${ICONS.trash}<span>${runtime.confirmDeleteGroupId === activeGroup.id ? 'Точно удалить?' : 'Удалить'}</span>
                                                 </button>
                                             </div>
                                         </div>
 
                                         <div class="pa-book-drawer-row">
-                                            <button type="button" class="pa-mini-btn ${aiOpen ? 'pa-on' : ''}" data-pa="toggle-ai-slot" data-sidx="${sIdx}">${ICONS.spark}<span>Поправить</span></button>
+                                            <button type="button" class="pa-mini-btn ${aiOpen ? 'pa-on' : ''}" data-pa="toggle-ai-slot" data-sidx="${sIdx}">${ICONS.spark}<span>Исправить через ИИ</span></button>
                                             <button type="button" class="pa-mini-btn" data-pa="regen-slot" data-sidx="${sIdx}">${ICONS.refresh}<span>Перерисовать</span></button>
-                                            <button type="button" class="pa-mini-btn ${editOpen ? 'pa-on' : ''}" data-pa="edit-slot-prm" data-sidx="${sIdx}">${ICONS.pen}<span>Промпт</span></button>
-                                            ${hasStoryBlock ? `
-                                                <button type="button" class="pa-mini-btn ${storyEditOpen ? 'pa-on' : ''}" data-pa="toggle-hidden-desc" data-sidx="${sIdx}"><span>Сюжет</span></button>
-                                            ` : ''}
+                                            <button type="button" class="pa-mini-btn ${editOpen ? 'pa-on' : ''}" data-pa="edit-slot-prm" data-sidx="${sIdx}">${ICONS.pen}<span>Промпт рисунка</span></button>
+                                            <button type="button" class="pa-mini-btn ${storyEditOpen ? 'pa-on' : ''}" data-pa="toggle-hidden-desc" data-sidx="${sIdx}"><span>Текст описания</span></button>
                                         </div>
 
                                         <div class="pa-book-drawer-row">
                                             <button type="button" class="pa-mini-btn ${photoSentToBot ? 'pa-on' : ''}" data-pa="toggle-bot-photo" style="flex:1;justify-content:center">
-                                                ${ICONS.eye}<span>Показать фото Боту: ${photoSentToBot ? 'Вкл' : 'Выкл'}</span>
+                                                ${ICONS.eye}<span>Показать сам рисунок Боту: ${photoSentToBot ? 'Вкл' : 'Выкл'}</span>
                                             </button>
-                                            ${hasStoryBlock ? `
-                                                <button type="button" class="pa-mini-btn ${storySentToBot ? 'pa-on' : ''}" data-pa="toggle-bot-story">
-                                                    <span>Сюжет Боту: ${storySentToBot ? 'Вкл' : 'Выкл'}</span>
-                                                </button>
-                                            ` : ''}
+                                            <button type="button" class="pa-mini-btn ${storySentToBot ? 'pa-on' : ''}" data-pa="toggle-bot-story" style="flex:1;justify-content:center">
+                                                <span>Показать описание Боту: ${storySentToBot ? 'Вкл' : 'Выкл'}</span>
+                                            </button>
                                         </div>
 
                                         ${!frameNoPeople ? `
                                             <div class="pa-slot-timer-row ${(activePin || isAutoComicStandby) ? 'pa-timer-active' : ''}" style="border-top:none;padding:2px 0 0;background:transparent">
-                                                <span class="pa-slot-timer-lbl">Одежда в след. арт:</span>
-                                                <select class="pa-wand-style-sel" data-pa-pin-sel="${sIdx}" style="max-width:205px">
-                                                    <option value="off" ${(!activePin && !isAutoComicStandby) ? 'selected' : ''}>Не отправлять</option>
-                                                    ${cfg.comicAutoContinuity !== false ? `<option value="auto_comic" ${isAutoComicStandby ? 'selected' : ''}>Авто: 1 раз (в Комикс)</option>` : ''}
-                                                    ${(activePin && remUses > 0 && ![1, 2, 3, 5].includes(remUses)) ? `<option value="${remUses}" selected>Осталось: ${remUses} раза</option>` : ''}
-                                                    <option value="1" ${remUses === 1 ? 'selected' : ''}>${remUses === 1 ? 'Остался 1 раз' : 'Отправить 1 раз'}</option>
-                                                    <option value="2" ${remUses === 2 ? 'selected' : ''}>${remUses === 2 ? 'Осталось 2 раза' : 'Отправить 2 раза'}</option>
-                                                    <option value="3" ${remUses === 3 ? 'selected' : ''}>${remUses === 3 ? 'Осталось 3 раза' : 'Отправить 3 раза'}</option>
-                                                    <option value="5" ${remUses === 5 ? 'selected' : ''}>${remUses === 5 ? 'Осталось 5 раз' : 'Отправить 5 раз'}</option>
+                                                <span class="pa-slot-timer-lbl">Сохранить образ для след. артов:</span>
+                                                <select class="pa-wand-style-sel" data-pa-pin-sel="${sIdx}" style="max-width:215px">
+                                                    <option value="off" ${(!activePin && !isAutoComicStandby) ? 'selected' : ''}>Выключено</option>
+                                                    ${cfg.comicAutoContinuity !== false ? `<option value="auto_comic" ${isAutoComicStandby ? 'selected' : ''}>Авто (1 раз для Комикса)</option>` : ''}
+                                                    ${(activePin && remUses > 0 && ![1, 2, 3, 5].includes(remUses)) ? `<option value="${remUses}" selected>Активно: осталось ${remUses}</option>` : ''}
+                                                    <option value="1" ${remUses === 1 ? 'selected' : ''}>${remUses === 1 ? 'Активно: на 1 арт' : 'На 1 следующий арт'}</option>
+                                                    <option value="2" ${remUses === 2 ? 'selected' : ''}>${remUses === 2 ? 'Активно: осталось 2' : 'На 2 следующих арта'}</option>
+                                                    <option value="3" ${remUses === 3 ? 'selected' : ''}>${remUses === 3 ? 'Активно: осталось 3' : 'На 3 следующих арта'}</option>
+                                                    <option value="5" ${remUses === 5 ? 'selected' : ''}>${remUses === 5 ? 'Активно: осталось 5' : 'На 5 следующих артов'}</option>
                                                     <option value="-1" ${remUses === -1 ? 'selected' : ''}>Постоянно в этом чате</option>
                                                 </select>
                                             </div>
@@ -1406,11 +1403,11 @@ function mountSingleBotMessage(mesEl) {
                                         ${storyEditOpen ? `
                                             <div class="pa-slot-ai-drawer" style="padding:8px 0 2px;border-top:1px solid var(--ps-line)">
                                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                                                    <span class="ps-sub">Сюжетный блок (для чтения и памяти Бота):</span>
+                                                    <span class="ps-sub">Текст описания сцены (для чтения и памяти Бота):</span>
                                                     <button type="button" class="pa-mini-btn" data-pa="copy-hidden-desc" data-sidx="${sIdx}">${ICONS.copy}<span>${runtime.copiedPromptToastKey === ('hdesc:' + activeGroup.id) ? 'Скопировано' : 'Копировать'}</span></button>
                                                 </div>
-                                                <textarea class="pa-idea-ta" data-group-hdesc="${sIdx}" style="min-height:88px" placeholder="Новые события и реплики сцены...">${esc(resolvedStoryText)}</textarea>
-                                                <button type="button" class="pa-go-btn" data-pa="save-hidden-desc" data-sidx="${sIdx}" style="min-height:32px;font-size:12.2px"><span>Сохранить сюжет</span></button>
+                                                <textarea class="pa-idea-ta" data-group-hdesc="${sIdx}" style="min-height:88px" placeholder="Описание деталей, событий или реплик на языке чата...">${esc(editableDescText)}</textarea>
+                                                <button type="button" class="pa-go-btn" data-pa="save-hidden-desc" data-sidx="${sIdx}" style="min-height:32px;font-size:12.2px"><span>Сохранить описание</span></button>
                                             </div>
                                         ` : ''}
                                         ${manualPromptDrawerHtml}
@@ -2700,11 +2697,11 @@ function renderAlbumScreenHtml(root) {
                             return `
                                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                                     <button type="button" class="pa-mini-btn ${photoOn ? 'pa-on' : ''}" data-ps="toggle-alb-photo" data-gid="${esc(g.id)}" style="flex:1;justify-content:center">
-                                        ${ICONS.eye}<span>Показать фото Боту: ${photoOn ? 'Вкл' : 'Выкл'}</span>
+                                        ${ICONS.eye}<span>Показать сам рисунок Боту: ${photoOn ? 'Вкл' : 'Выкл'}</span>
                                     </button>
                                     ${hasStory ? `
                                         <button type="button" class="pa-mini-btn ${storyOn ? 'pa-on' : ''}" data-ps="toggle-alb-story" data-gid="${esc(g.id)}">
-                                            <span>Сюжет Боту: ${storyOn ? 'Вкл' : 'Выкл'}</span>
+                                            <span>Показать описание Боту: ${storyOn ? 'Вкл' : 'Выкл'}</span>
                                         </button>
                                     ` : ''}
                                 </div>
