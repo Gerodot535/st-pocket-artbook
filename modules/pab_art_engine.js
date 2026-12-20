@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.7.0-beta-mxvm0mro';
+} from './pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -1040,7 +1040,9 @@ export function resolveIsolatedImageConfig(cfgBase, requestedProfileId = '') {
     // Only global non-credential fields come from cfgBase (strictly READ-ONLY)
     const globalShared = {
         enabled: cfgBase.enabled !== false,
-        styles: Array.isArray(cfgBase.styles) ? cfgBase.styles : [],
+        styles: Array.isArray(cfgBase.styles) && cfgBase.styles.length > 0
+            ? cfgBase.styles
+            : (Array.isArray(cfgBase.stylePresets) ? cfgBase.stylePresets : []),
         activeStyleId: String(cfgBase.activeStyleId || ''),
         negativePrompts: Array.isArray(cfgBase.negativePrompts) ? cfgBase.negativePrompts : [],
         activeNegativePromptId: String(cfgBase.activeNegativePromptId || ''),
@@ -2398,25 +2400,41 @@ async function generateViaNativeStSd({
     emit('Генерация (SD Таверны)', `Отправка промпта в ${providerLabel} (${effectiveDisplayAspect})...`, 1, providerLabel);
 
     let rawImageUrl = '';
+    let sdTimerId = null;
+    const effectiveSdTimeoutMs = Math.max(5000, Number(timeoutMs) || DEFAULT_IMAGE_REQUEST_TIMEOUT_MS);
     try {
-        if (typeof imagineCmd?.callback === 'function') {
-            const out = await imagineCmd.callback(sdArgs, finalPrompt);
-            rawImageUrl = typeof out === 'string' ? out.trim() : String(out || '').trim();
-        } else if (typeof ctx?.executeSlashCommandsWithOptions === 'function') {
-            const argParts = ['quiet=true', 'gallery=false', 'extend=false', 'edit=false'];
-            if (dims) {
-                argParts.push(`width=${dims.w}`, `height=${dims.h}`);
+        const runSdCall = async () => {
+            if (typeof imagineCmd?.callback === 'function') {
+                const out = await imagineCmd.callback(sdArgs, finalPrompt);
+                return typeof out === 'string' ? out.trim() : String(out || '').trim();
             }
-            if (negativePrompt) {
-                const escapedNeg = negativePrompt.replace(/["|\r\n]+/g, ' ').trim();
-                if (escapedNeg) argParts.push(`negative="${escapedNeg}"`);
+            if (typeof ctx?.executeSlashCommandsWithOptions === 'function') {
+                const argParts = ['quiet=true', 'gallery=false', 'extend=false', 'edit=false'];
+                if (dims) {
+                    argParts.push(`width=${dims.w}`, `height=${dims.h}`);
+                }
+                if (negativePrompt) {
+                    const escapedNeg = negativePrompt.replace(/["|\r\n]+/g, ' ').trim();
+                    if (escapedNeg) argParts.push(`negative="${escapedNeg}"`);
+                }
+                const cleanCmdPrompt = finalPrompt.replace(/[|\r\n]+/g, ' ').trim();
+                const cmdStr = `/imagine ${argParts.join(' ')} ${cleanCmdPrompt}`;
+                const res = await ctx.executeSlashCommandsWithOptions(cmdStr, { handleExecutionErrors: false });
+                return String(res?.pipe ?? res ?? '').trim();
             }
-            const cleanCmdPrompt = finalPrompt.replace(/[|\r\n]+/g, ' ').trim();
-            const cmdStr = `/imagine ${argParts.join(' ')} ${cleanCmdPrompt}`;
-            const res = await ctx.executeSlashCommandsWithOptions(cmdStr, { handleExecutionErrors: false });
-            rawImageUrl = String(res?.pipe ?? res ?? '').trim();
-        } else {
             throw new Error('Команда /imagine (Image Generation) недоступна в текущей SillyTavern.');
+        };
+        try {
+            rawImageUrl = await Promise.race([
+                runSdCall(),
+                new Promise((_, reject) => {
+                    sdTimerId = setTimeout(() => {
+                        reject(new Error(`SD Таверны: превышено время ожидания рендера (${Math.round(effectiveSdTimeoutMs / 1000)} сек.).`));
+                    }, effectiveSdTimeoutMs);
+                }),
+            ]);
+        } finally {
+            if (sdTimerId) clearTimeout(sdTimerId);
         }
 
         if (signal?.aborted) {
@@ -2647,6 +2665,13 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         }
     }
 
+    const unstyledWithRefOnly = refDescriptionsBlock
+        ? `${mediumNeutralScenePrompt}\n\nCharacter reference descriptions:\n${refDescriptionsBlock}`
+        : mediumNeutralScenePrompt;
+    const unstyledWithRefText = negativePrompt
+        ? `${unstyledWithRefOnly}\n\n[NEGATIVE / DO NOT INCLUDE: ${negativePrompt}]`
+        : unstyledWithRefOnly;
+
     const promptWithRefOnly = refDescriptionsBlock
         ? `${baseStyledPrompt}\n\nCharacter reference descriptions:\n${refDescriptionsBlock}`
         : baseStyledPrompt;
@@ -2765,7 +2790,9 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                     : baseLiveProv;
                 const providerSettings = {
                     ...baseSiSettings,
-                    activeStyleId: '__pa_handled__',
+                    styles: [],
+                    stylePresets: [],
+                    activeStyleId: '',
                     sendRefDescriptions: false,
                     refInstructionEnabled: Boolean(effectiveRefInstruction),
                     refInstruction: effectiveRefInstruction || '',
@@ -2792,10 +2819,22 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 const supportsDedicatedNegative = typeof liveReqProv.supportsNegativePrompt === 'function'
                     && liveReqProv.supportsNegativePrompt(providerSettings) === true;
                 let delegatedPrompt = promptWithRefText;
+                let delegatedStyle = '';
                 if (apiType === 'a1111') {
-                    delegatedPrompt = resolvedRefs.some((r) => r.description)
+                    const a1111Base = resolvedRefs.some((r) => r.description)
                         ? `${cleanPrompt}, ${resolvedRefs.map((r) => r.description).filter(Boolean).join(', ')}`
                         : cleanPrompt;
+                    delegatedPrompt = styleText
+                        ? (styleWrapMode === 'suffix' ? `${a1111Base}, ${styleText}` : `${styleText}, ${a1111Base}`)
+                        : a1111Base;
+                } else if (styleWrapMode === 'sillyimages_tag') {
+                    delegatedStyle = styleText;
+                    const isPlainTagProvider = apiType === 'novelai' || apiType === 'naistera';
+                    if (isPlainTagProvider) {
+                        delegatedPrompt = supportsDedicatedNegative ? unstyledWithRefOnly : unstyledWithRefText;
+                    } else if (supportsDedicatedNegative) {
+                        delegatedPrompt = promptWithRefOnly;
+                    }
                 } else if (supportsDedicatedNegative) {
                     delegatedPrompt = promptWithRefOnly;
                 }
@@ -2821,6 +2860,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                         providerId: liveReqProv.id || apiType,
                         model: providerSettings.apiType === 'naistera' ? providerSettings.naisteraModel : providerSettings.model,
                         aspectRatio: siOptions.aspectRatio || '(из профиля SillyImages)',
+                        styleApplied: styleText ? styleText.slice(0, 200) : '(без стиля)',
                         referencesAttached: siRefs.length,
                         referencesFormat: refFmt,
                     }, null, 2);
@@ -2831,7 +2871,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                     const generated = await Promise.race([
                         liveReqProv.generate({
                             prompt: delegatedPrompt,
-                            style: '',
+                            style: delegatedStyle,
                             references: siRefs,
                             settings: providerSettings,
                             options: siOptions,

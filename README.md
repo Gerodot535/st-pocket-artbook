@@ -1,4 +1,4 @@
-# Pocket Artbook — v1.7.0-beta 🎨📖
+# Pocket Artbook — v1.7.1-beta 🎨📖
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 

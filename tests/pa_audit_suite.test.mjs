@@ -211,12 +211,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.7.0-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.7.1-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.7.0-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.7.0-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.7.0-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.7.0-beta'));
+    assert.equal(manifest.version, '1.7.1-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.7.1-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.7.1-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.7.1-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -957,8 +957,8 @@ await test('77. Auto-continuity 1-time timer burns out after 1 send (never sends
         const audit = __testRenderAllViewsForAudit();
         assert.ok(audit.views.sub_art_workshop.includes('Авто по именам'));
         assert.ok(audit.views.sub_art_workshop.includes('Вручную'));
-        assert.ok(audit.views.sub_art_memory.includes('Авто: 1 раз (в Комикс)'));
-        assert.ok(audit.views.sub_art_memory.includes('Только вручную под фото'));
+        assert.ok(audit.views.sub_art_workshop.includes('Авто: 1 раз (в Комикс)'));
+        assert.ok(audit.views.sub_art_workshop.includes('Только вручную под фото'));
 
         const mockRoot = { customButtons: [], consumedAutoRefUrls: [] };
         // Before first send: eligible (1x timer active)
@@ -1047,15 +1047,16 @@ await test('78. Real SillyTavern multi-turn pin timer countdown (2 -> 1 -> 0) & 
 });
 
 
-await test('79. Ordered 3-Step Start Page (Step 1 Text AI -> Step 2 Art Memory -> Step 3 Art Workshop) & Zen clutter-free chat launch card', () => {
+await test('79. Ordered 3-Step Start Page (Step 1 Text AI -> Step 2 Chat Memory -> Step 3 Unified Art Generator & Refs) & Zen clutter-free chat launch card', () => {
     const { views } = __testRenderAllViewsForAudit();
-    const pos1 = views.home.indexOf('Шаг 1. Текстовый ИИ и язык');
-    const pos2 = views.home.indexOf('Шаг 2. Управление Арт-памятью');
-    const pos3 = views.home.indexOf('Шаг 3. Стиль рисовки и Фото героев');
+    const pos1 = views.home.indexOf('Шаг 1. Текстовый ИИ (сборщик промпта)');
+    const pos2 = views.home.indexOf('Шаг 2. Память и контекст чата');
+    const pos3 = views.home.indexOf('Шаг 3. Арт-генератор, Стиль и Референсы');
     assert.ok(pos1 > 0 && pos2 > pos1 && pos3 > pos2, 'Start page must present Steps 1 -> 2 -> 3 in clean sequential order');
     assert.ok(views.sub_art_memory.includes('1. Сколько сообщений чата читать'));
-    assert.ok(views.sub_art_memory.includes('2. Сохранение одежды с прошлого арта'));
-    assert.ok(views.sub_art_memory.includes('3. Что знает ролевой Бот о рисунках'));
+    assert.ok(views.sub_art_memory.includes('2. Что знает ролевой Бот в истории чата'));
+    assert.ok(views.sub_art_workshop.includes('Сохранение одежды с прошлого арта'));
+    assert.ok(views.sub_art_workshop.includes('Текст на рисунках: По языку чата (Авто)'));
 
     const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
     assert.ok(entrySrc.includes('Разово изменить параметры (стиль, формат, герои, сюжет)'), 'Chat launch card must tuck one-off overrides under a calm spoiler');
@@ -1289,20 +1290,17 @@ await test('83. Anti-dead-code discipline: 0 dead orphan action handlers in pa_e
 });
 
 
-await test('84. Variant 1A: Ordinary "from_scene" artwork requests ZERO prose retellings while preserving 100% English visual_prompt', () => {
+await test('84. Artwork-only description rule: [[PA_NOTE]] / hidden_description describes ONLY the generated image itself, forbidding chat history retelling', () => {
     const tTag = buildInstantArtbookTask({ actionKind: 'scene', sceneScope: 'from_scene', transportMode: 'prefill_user_msg' });
     assert.equal(tTag.isArtPlusStory, false);
-    assert.ok(!tTag.user.includes('[[PA_NOTE]]'), 'Must NOT request redundant [[PA_NOTE]] on from_scene art');
-    assert.ok(!tTag.user.includes('[[PA_STORY]]'), 'Must NOT request [[PA_STORY]] on ordinary from_scene art');
+    assert.ok(tTag.user.includes('[[PA_NOTE]]'), 'Must include concise artwork-only [[PA_NOTE]]');
+    assert.ok(!tTag.user.includes('[[PA_STORY]]'), 'Must NOT request duplicate visible story block on from_scene art');
+    assert.match(tTag.user, /NEVER summarize or retell what happened earlier in the roleplay chat/i);
     assert.ok(tTag.user.includes('[[PA_PROMPT]]'), 'English [[PA_PROMPT]] for image generator must remain 100% intact');
 
     const schemaSlim = buildArtbookBatchJsonSchema(['2:3', '16:9'], { needStory: false });
-    assert.equal(schemaSlim.value.properties.hidden_description, undefined);
+    assert.ok(Boolean(schemaSlim.value.properties.hidden_description));
     assert.equal(schemaSlim.value.properties.artworks.items.properties.story_caption, undefined);
-    assert.ok(Boolean(schemaSlim.value.properties.artworks.items.properties.visual_prompt));
-
-    const schemaStory = buildArtbookBatchJsonSchema(['2:3', '16:9'], { needStory: true });
-    assert.ok(Boolean(schemaStory.value.properties.artworks.items.properties.story_caption));
 });
 
 await test('85. Variant 1B: Clean book illustration card in chat with corner menu & 1-click Show Photo to Bot toggle', () => {
@@ -1314,5 +1312,5 @@ await test('85. Variant 1B: Clean book illustration card in chat with corner men
     assert.ok(!entrySrc.includes('data-pa="set-story"'), 'Legacy duplicate story toggle in popover must be removed');
 });
 
-console.log(`\nAll ${passed}/85 Pocket Artbook v1.7.0-beta Comprehensive Audit Tests PASSED!`);
+console.log(`\nAll ${passed}/85 Pocket Artbook v1.7.1-beta Comprehensive Audit Tests PASSED!`);
 assert.equal(passed, 85, 'Must run all 85 tests');

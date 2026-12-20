@@ -409,6 +409,137 @@ details.pa-mini-addon[open] > summary {
 }
 .pa-inline-status-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pa-inline-status-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── NEXUS-STYLE THEMED LIVE STATUS CARD & COMPACT DOCK ── */
+.pa-status-win {
+    border: 1px solid var(--ps-accent-line);
+    border-radius: 8px;
+    background: var(--ps-card);
+    overflow: hidden;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+.pa-status-titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    background: var(--ps-bg);
+    border-bottom: 1px solid var(--ps-line);
+}
+.pa-status-title-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 11.8px;
+    font-weight: 700;
+    color: var(--ps-accent);
+}
+.pa-status-stage {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.pa-status-timer {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--ps-muted);
+    font-weight: 600;
+}
+.pa-status-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+.pa-status-icon-btn {
+    width: 25px;
+    height: 25px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid var(--ps-line-strong);
+    background: var(--ps-card);
+    color: var(--ps-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.pa-status-icon-btn:hover {
+    border-color: var(--ps-accent-line);
+    color: var(--ps-text);
+}
+.pa-status-stop-btn {
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(212, 106, 106, 0.48);
+    background: rgba(145, 42, 48, 0.16);
+    color: #e48e8e;
+    font-size: 11.3px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+}
+.pa-status-stop-btn:hover {
+    border-color: rgba(226, 118, 118, 0.8);
+    background: rgba(165, 48, 55, 0.28);
+}
+.pa-status-body {
+    padding: 11px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+}
+.pa-status-emblem {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid var(--ps-accent-line);
+    background: var(--ps-accent-soft);
+    color: var(--ps-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.pa-status-detail {
+    font-size: 11.5px;
+    color: var(--ps-muted);
+    line-height: 1.38;
+    max-width: 100%;
+    word-break: break-word;
+}
+.pa-status-quip {
+    font-size: 12px;
+    font-style: italic;
+    color: var(--ps-text);
+    line-height: 1.42;
+    padding-top: 2px;
+    max-width: 96%;
+}
+.pa-status-dock {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--ps-accent-line);
+    background: var(--ps-card);
+    font-size: 11.7px;
+}
+.pa-status-dock-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--ps-accent);
+}
 .pa-inline-err {
     padding: 8px 11px;
     border-radius: 8px;
@@ -691,7 +822,10 @@ details.pa-mini-addon[open] > summary {
     font-size: 12.6px;
     line-height: 1.5;
     color: var(--ps-text);
-    white-space: pre-wrap;
+}
+.pa-frame-story-body {
+    margin-top: 4px;
+    white-space: pre-line;
 }
 .pa-frame-story-head { font-size: 11.4px; font-weight: 700; color: var(--ps-accent); margin-bottom: 3px; }
 .pa-pin-menu {
@@ -1397,4 +1531,49 @@ html body #chat .pa-mes-host input[type="number"].ps-in {
     color: var(--ps-accent);
     display: inline-flex;
     align-items: center;
+}
+
+.pa-book-drawer {
+    gap: 8px;
+    padding: 10px 12px 12px;
+}
+.pa-drawer-pager {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.pa-sq-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0 !important;
+    justify-content: center;
+}
+.pa-pager-lbl {
+    font-size: 11.8px;
+    font-weight: 600;
+    color: var(--ps-muted);
+    padding: 0 2px;
+}
+.pa-drawer-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+}
+.pa-grid-cell {
+    width: 100%;
+    height: 34px;
+    padding: 0 8px !important;
+    justify-content: center !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px !important;
+}
+.pa-drawer-outfit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 2px;
 }

@@ -5,7 +5,7 @@ import {
     getTavernContext,
     lastRequestDiagnostics,
     sanitizePayloadStringForLog,
-} from './pab_core_utils.js?v=1.7.0-beta-mxvm0mro';
+} from './pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
 
 // Macros that always represent dynamic last-message pointers (replaced by Pocket Artbook's exact N-message slice)
 const ALWAYS_CHAT_POINTER_MACRO_RE = /\{\{\s*(?:lastMessage|lastCharMessage|lastUserMessage|lastMessageId)\s*\}\}/gi;
@@ -641,7 +641,7 @@ export async function runLlmGeneration({
     visionOptional = false,
     audioDataUrls = [],
     signal = null,
-    timeoutMs = 180000,
+    timeoutMs = 0,
 }) {
     const ctx = getTavernContext();
     if (!ctx) throw new Error('Контекст SillyTavern еще не готов.');
@@ -850,6 +850,38 @@ export async function runLlmGeneration({
     lastGenerationReasoning = '';
 
     let cancelledLocally = false;
+    let abortedByParentSignal = false;
+    const effectiveTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+        ? Number(timeoutMs)
+        : 0;
+    const llmReqAbort = new AbortController();
+    const forwardParentAbort = () => {
+        cancelledLocally = true;
+        abortedByParentSignal = true;
+        try { llmReqAbort.abort(signal?.reason || new Error('Aborted')); } catch {}
+    };
+    if (signal) {
+        if (signal.aborted) forwardParentAbort();
+        else signal.addEventListener('abort', forwardParentAbort, { once: true });
+    }
+    const raceWithLlmTimeout = async (promiseFactory) => {
+        if (effectiveTimeoutMs <= 0) {
+            return await promiseFactory();
+        }
+        let timerId = null;
+        const timeoutPromise = new Promise((_, reject) => {
+            timerId = setTimeout(() => {
+                cancelledLocally = true;
+                try { llmReqAbort.abort(new Error('LLM Timeout')); } catch {}
+                reject(new Error(`Превышено время ожидания ответа текстовой модели (${Math.round(effectiveTimeoutMs / 1000)} сек. — прокси не закрыл соединение). Нажмите Повторить или уменьшите уровень размышлений.`));
+            }, effectiveTimeoutMs);
+        });
+        try {
+            return await Promise.race([promiseFactory(), timeoutPromise]);
+        } finally {
+            if (timerId) clearTimeout(timerId);
+        }
+    };
     const runPromise = (async () => {
         try {
             if (isChatCompletion && (hasMultimodalMedia || (transportMode === 'prefill_user_msg' && ctx?.ChatCompletionService && typeof ctx.ChatCompletionService.sendRequest === 'function'))) {
@@ -912,13 +944,15 @@ export async function runLlmGeneration({
                     }
                     let vData;
                     try {
-                        vData = typeof ccs.sendRequest === 'function'
-                            ? await ccs.sendRequest(
-                                typeof ccs.createRequestData === 'function' ? ccs.createRequestData(reqData) : reqData,
-                                false,
-                                signal || null,
-                            )
-                            : await ccs.processRequest(reqData, {}, false, signal || null);
+                        vData = await raceWithLlmTimeout(() => (
+                            typeof ccs.sendRequest === 'function'
+                                ? ccs.sendRequest(
+                                    typeof ccs.createRequestData === 'function' ? ccs.createRequestData(reqData) : reqData,
+                                    false,
+                                    llmReqAbort.signal,
+                                )
+                                : ccs.processRequest(reqData, {}, false, llmReqAbort.signal)
+                        ));
                     } catch (visionErr) {
                         const vMsg = String(visionErr?.message || visionErr || '');
                         const isRateOrServerErr = /\b(401|402|403|408|429|500|502|503|504)\b|quota|rate\s*limit|timeout|aborted/i.test(vMsg);
@@ -952,13 +986,16 @@ export async function runLlmGeneration({
                     let rawStreamedText = '';
                     let rawStreamedReasoning = '';
                     if (typeof vData === 'function') {
-                        for await (const chunk of vData()) {
-                            if (cancelledLocally || signal?.aborted) return '';
-                            if (typeof chunk?.text === 'string') rawStreamedText = chunk.text;
-                            if (allowThoughts && chunk?.state?.reasoning) {
-                                rawStreamedReasoning = String(chunk.state.reasoning);
+                        await raceWithLlmTimeout(async () => {
+                            for await (const chunk of vData()) {
+                                if (cancelledLocally || signal?.aborted) break;
+                                if (typeof chunk?.text === 'string') rawStreamedText = chunk.text;
+                                if (allowThoughts && chunk?.state?.reasoning) {
+                                    rawStreamedReasoning = String(chunk.state.reasoning);
+                                }
                             }
-                        }
+                        });
+                        if (cancelledLocally || signal?.aborted) return '';
                         const cleaned = extractUniversalReasoningAndText(ctx, null, rawStreamedText);
                         const finalText = cleaned.text;
                         const finalReasoning = allowThoughts
@@ -1031,23 +1068,6 @@ export async function runLlmGeneration({
                 hideScenarioDef: effHideScen,
                 shieldIdentity: Boolean(stripActiveCharFromPreset),
             });
-            const effectiveTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
-                ? Number(timeoutMs)
-                : 180000;
-            const raceWithLlmTimeout = async (promiseFactory) => {
-                let timerId = null;
-                const timeoutPromise = new Promise((_, reject) => {
-                    timerId = setTimeout(() => {
-                        cancelledLocally = true;
-                        reject(new Error('Превышено время ожидания ответа модели (прокси не завершил соединение). Попробуйте еще раз или переключите способ отправки.'));
-                    }, effectiveTimeoutMs);
-                });
-                try {
-                    return await Promise.race([promiseFactory(), timeoutPromise]);
-                } finally {
-                    if (timerId) clearTimeout(timerId);
-                }
-            };
             const consumeIfStreamGenerator = async (maybeGen) => {
                 if (typeof maybeGen !== 'function') return { isStream: false, text: '', reasoning: '' };
                 let streamedText = '';
@@ -1077,7 +1097,7 @@ export async function runLlmGeneration({
                         instructOverride: false,
                         quietToLoud: false,
                         jsonSchema: schemaPayload,
-                        signal,
+                        signal: llmReqAbort.signal,
                     }));
                     if (cancelledLocally || signal?.aborted) return '';
                     const streamCheck = await consumeIfStreamGenerator(data);
@@ -1123,6 +1143,8 @@ export async function runLlmGeneration({
             llmDiag.status = 'Ошибка генерации ИИ';
             llmDiag.responsePreview = String(err?.message || err);
             throw err;
+        } finally {
+            if (signal) signal.removeEventListener('abort', forwardParentAbort);
         }
     })();
 
@@ -1131,6 +1153,7 @@ export async function runLlmGeneration({
     return await new Promise((resolve, reject) => {
         const onAbort = () => {
             cancelledLocally = true;
+            abortedByParentSignal = true;
             llmDiag.finishedAt = Date.now();
             llmDiag.ok = false;
             llmDiag.status = 'Отменено пользователем';
@@ -1144,12 +1167,12 @@ export async function runLlmGeneration({
         runPromise.then(
             (val) => {
                 signal.removeEventListener('abort', onAbort);
-                if (cancelledLocally) return;
+                if (abortedByParentSignal) return;
                 resolve(val);
             },
             (err) => {
                 signal.removeEventListener('abort', onAbort);
-                if (cancelledLocally) return;
+                if (abortedByParentSignal) return;
                 reject(err);
             },
         );

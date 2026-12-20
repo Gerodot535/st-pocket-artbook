@@ -1,10 +1,10 @@
-import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.7.0-beta-mxvm0mro';
-import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.7.0-beta-mxvm0mro';
+import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.7.1-beta-mxvsqkw6';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.7.1-beta-mxvsqkw6';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.7.0-beta-mxvm0mro';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.7.0-beta-mxvm0mro';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.7.1-beta-mxvsqkw6';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -154,6 +154,17 @@ export function extractSillyImagesFromChat(stChatArray = null, maxMesId = null) 
  * <DATABASE> ({{description}}, {{persona}}), so we NEVER duplicate them inside the chat history block unless the
  * active preset lacks definition slots completely or transportMode is 'json_schema' (and hideCharDefinitions is false).
  */
+function buildCombinedGroupNarrativeNote(g) {
+    const baseNote = String(g?.hiddenDescription || g?.contextNote || '').trim();
+    const stories = Array.isArray(g?.images)
+        ? g.images.map((im) => String(im?.storyCaption || '').trim()).filter(Boolean).join('\n\n').trim()
+        : '';
+    if (baseNote && stories && !baseNote.includes(stories) && !stories.includes(baseNote)) {
+        return `${baseNote}\n\n${stories}`;
+    }
+    return stories || baseNote;
+}
+
 export function collectHonestSceneContext(mesId, {
     messageCount = 5,
     transportMode = 'prefill_user_msg',
@@ -221,10 +232,7 @@ export function collectHonestSceneContext(mesId, {
             const storyShiftNotes = paGroups
                 .filter((g) => g && (g.sceneScope === 'new_scene' || (g.contextMode && g.contextMode !== 'none')))
                 .map((g) => {
-                    const fallbackStories = Array.isArray(g.images)
-                        ? g.images.map((im) => String(im?.storyCaption || '').trim()).filter(Boolean).join('\n\n')
-                        : '';
-                    const note = String(g.hiddenDescription || fallbackStories || '').trim();
+                    const note = buildCombinedGroupNarrativeNote(g);
                     return note ? `[Событие/Арт сцены (${g.title || 'Сцена'})]: ${note}` : '';
                 })
                 .filter(Boolean);
@@ -392,6 +400,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
     const singleTagPrompt = tagArtBlocks.length === 0 ? extractTagValue(stripped, 'PA_PROMPT') : '';
     if (tagArtBlocks.length > 0 || singleTagPrompt) {
         const titleFromTag = extractTagValue(stripped, 'PA_TITLE');
+        const categoryFromTag = extractTagValue(stripped, 'PA_CATEGORY');
         const noteFromTag = extractTagValue(stripped, 'PA_NOTE');
         const layoutFromTag = extractTagValue(stripped, 'PA_LAYOUT');
 
@@ -416,6 +425,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
             const combinedStories = tagArtworks.map((a) => a.story_caption).filter(Boolean).join('\n\n');
             return {
                 overall_title: titleFromTag || tagArtworks[0].caption || 'Арт сцены',
+                context_category: String(categoryFromTag || '').trim(),
                 hidden_description: noteFromTag || combinedStories || '',
                 layout_signature: layoutFromTag,
                 artworks: tagArtworks,
@@ -483,6 +493,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
 
     return {
         overall_title: String(parsed.overall_title || parsed.title || cleanArtworks[0].caption || 'Арт сцены').trim(),
+        context_category: String(parsed.context_category || parsed.category || '').trim(),
         hidden_description: explicitHidden || fallbackFromStories,
         layout_signature: String(parsed.layout_signature || '').trim(),
         artworks: cleanArtworks,
@@ -506,16 +517,23 @@ export async function saveDataUrlZeroCompression(dataUrl, characterName = 'Pocke
         const headers = typeof ctx?.getRequestHeaders === 'function'
             ? ctx.getRequestHeaders()
             : { 'Content-Type': 'application/json' };
-        const res = await fetch('/api/images/upload', {
-            method: 'POST',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ image: rawBase64, format, ch_name: safeChar, filename }),
-        });
-        if (res.ok) {
-            const json = await res.json();
-            if (json?.path) {
-                return json.path.startsWith('/') || json.path.startsWith('http') ? json.path : `/${json.path}`;
+        const upAbort = new AbortController();
+        const upTimer = setTimeout(() => { try { upAbort.abort(); } catch {} }, 30000);
+        try {
+            const res = await fetch('/api/images/upload', {
+                method: 'POST',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image: rawBase64, format, ch_name: safeChar, filename }),
+                signal: upAbort.signal,
+            });
+            if (res.ok) {
+                const json = await res.json();
+                if (json?.path) {
+                    return json.path.startsWith('/') || json.path.startsWith('http') ? json.path : `/${json.path}`;
+                }
             }
+        } finally {
+            clearTimeout(upTimer);
         }
     } catch {}
     return dataUrl;
@@ -631,14 +649,20 @@ export async function injectArtbookIntoOutgoingPrompt(outgoingChatArray, stChatA
             const sendArt = mode === 'art_only' || mode === 'both';
 
             if (sendText) {
-                const fallbackStories = Array.isArray(g.images)
-                    ? g.images.map((im) => String(im?.storyCaption || '').trim()).filter(Boolean).join('\n\n')
-                    : '';
-                const note = String(g.hiddenDescription || g.contextNote || fallbackStories || '').trim();
+                const note = buildCombinedGroupNarrativeNote(g);
                 if (note) {
-                    const prefix = g.sceneScope === 'new_scene'
-                        ? `[РАЗВИТИЕ СЮЖЕТА (${g.title || 'Событие'})]`
-                        : `[Сюжет иллюстрации (${g.title || 'Арт'})]`;
+                    const customCat = String(g.contextCategory || '').trim();
+                    const cleanTitle = String(g.title || '').trim();
+                    let prefix;
+                    if (customCat) {
+                        prefix = (cleanTitle && cleanTitle.toLowerCase() !== customCat.toLowerCase())
+                            ? `[${customCat} (${cleanTitle})]`
+                            : `[${customCat}]`;
+                    } else if (g.sceneScope === 'new_scene') {
+                        prefix = `[РАЗВИТИЕ СЮЖЕТА (${cleanTitle || 'Событие'})]`;
+                    } else {
+                        prefix = `[${cleanTitle || 'Контекст истории'}]`;
+                    }
                     textAdditions.push(`${prefix}: ${note}`);
                 }
             }

@@ -13,6 +13,14 @@ export const ARTBOOK_BATCH_JSON_SCHEMA = {
         type: 'object',
         properties: {
             overall_title: { type: 'string', description: 'Short title in the chat language (2-6 words).' },
+            context_category: {
+                type: 'string',
+                description: 'Short semantic category label written STRICTLY in the roleplay chat language (2-5 words) invented freely to tell the roleplay story AI how to treat and integrate this information in the narrative. STRICTLY FORBIDDEN to use words referring to illustrations, pictures, images, artworks, drawings, or game-master acronyms.',
+            },
+            hidden_description: {
+                type: 'string',
+                description: 'Vivid description written STRICTLY in the roleplay chat language (Russian when chat is in Russian; 4-8 sentences) covering what is depicted ON THE GENERATED ARTWORK ITSELF plus any symbolism, omen, headline, lore meaning, or plot shift/continuation explicitly requested by the active button/mode or user prompt. STRICTLY FORBIDDEN to mechanically retell old chat history or past events that already happened before this artwork!',
+            },
             layout_signature: {
                 type: 'string',
                 description: 'Brief 4-8 word English summary of the chosen spatial composition / camera angle for anti-repeat memory.',
@@ -44,7 +52,7 @@ export const ARTBOOK_BATCH_JSON_SCHEMA = {
                 },
             },
         },
-        required: ['overall_title', 'artworks'],
+        required: ['overall_title', 'hidden_description', 'artworks'],
     },
 };
 
@@ -68,6 +76,8 @@ export function buildArtbookBatchJsonSchema(allowedRatios = [], { needStory = fa
             ...ARTBOOK_BATCH_JSON_SCHEMA.value,
             properties: {
                 overall_title: ARTBOOK_BATCH_JSON_SCHEMA.value.properties.overall_title,
+                context_category: ARTBOOK_BATCH_JSON_SCHEMA.value.properties.context_category,
+                hidden_description: ARTBOOK_BATCH_JSON_SCHEMA.value.properties.hidden_description,
                 layout_signature: ARTBOOK_BATCH_JSON_SCHEMA.value.properties.layout_signature,
                 artworks: {
                     ...ARTBOOK_BATCH_JSON_SCHEMA.value.properties.artworks,
@@ -175,18 +185,18 @@ export function buildOnArtLanguageDirective(onArtLanguage = 'auto', customLang =
 
 export function buildComicFormatRules(comicPreset = 'auto', comicCustomNote = '') {
     const presetMap = {
-        auto: 'COMIC AESTHETIC & PACING: DYNAMIC SEQUENTIAL COMIC — varied panel sizes, expressive sequential storytelling cuts, clear panel borders/gutters, and vivid character acting.',
-        manhwa: 'COMIC AESTHETIC & PACING: KOREAN MANHWA / VERTICAL WEBTOON — vertical multi-panel webtoon page flow stacked top-to-bottom with clean panel borders/gutters, expressive emotional close-ups, and dramatic vertical pacing.',
-        bara: 'COMIC AESTHETIC & PACING: BARA MANGA / BARA COMIC — bold high-impact comic panels emphasizing powerful, heavy, muscular/broad masculine physique, tactile anatomy & presence, expressive facial acting, tight impactful camera angles, and rich physical charisma.',
-        manga: 'COMIC AESTHETIC & PACING: JAPANESE MANGA — dynamic asymmetric and diagonal manga panel borders, dramatic perspective foreshortening, expressive reaction cuts, and kinetic sequential flow.',
-        western: 'COMIC AESTHETIC & PACING: WESTERN GRAPHIC NOVEL — structured comic book tiers and panels with crisp borders, moody dramatic lighting & staging, and rich environmental depth.',
-        yonkoma: 'COMIC AESTHETIC & PACING: 4-KOMA VERTICAL STRIP — 4 sequential bordered panels stacked vertically from top to bottom (setup, development, turn/reaction, payoff).',
+        auto: 'SELECTED COMIC FORMAT: SEQUENTIAL COMIC — freely adapt the comic format, panel pacing, and visual storytelling to fit the exact mood and context of the roleplay.',
+        manhwa: 'SELECTED COMIC FORMAT: KOREAN MANHWA / WEBTOON — you MUST write the image prompt explicitly as a Korean manhwa / webtoon comic, freely adapting its framing, pacing, and presentation to the current roleplay context.',
+        bara: 'SELECTED COMIC FORMAT: BARA MANGA / BARA COMIC — you MUST write the image prompt explicitly as a Bara manga / Bara comic (emphasizing masculine bara physique, presence, and framing as fitting the characters and scene), freely adapting to the roleplay context.',
+        manga: 'SELECTED COMIC FORMAT: JAPANESE MANGA — you MUST write the image prompt explicitly as a Japanese manga comic page, freely adapting its panel flow and expression to the current roleplay context.',
+        western: 'SELECTED COMIC FORMAT: WESTERN COMIC / GRAPHIC NOVEL — you MUST write the image prompt explicitly as a Western comic / graphic novel page, freely adapting its staging to the current roleplay context.',
+        yonkoma: 'SELECTED COMIC FORMAT: 4-KOMA COMIC STRIP — you MUST write the image prompt explicitly as a 4-koma four-panel comic strip, freely adapting the 4 beats to the current roleplay context.',
     };
     const base = presetMap[comicPreset] || presetMap.auto;
     const custom = String(comicCustomNote || '').trim()
         ? `\nUSER GLOBAL COMIC PREFERENCE: ${String(comicCustomNote).trim()}`
         : '';
-    const promptMandate = '\nMANDATORY VISUAL PROMPT INTEGRATION: The image generator does NOT receive this comic format selection separately — you MUST explicitly write and weave the chosen comic format\'s visual aesthetic, anatomy/physique emphasis, panel framing, and rendering traits directly into every English visual_prompt yourself!';
+    const promptMandate = '\nMANDATORY VISUAL PROMPT INTEGRATION: The image generator only sees the image prompt field you write — you MUST explicitly state and weave the selected comic format directly into the English image prompt yourself with full creative freedom matching the roleplay context!';
     return base + custom + promptMandate;
 }
 
@@ -228,7 +238,8 @@ const CORE_DIRECTOR_RULES = [
     '1. LIVE CLOTHING & PHYSICAL STATE CONTINUITY (WHEN CHARACTERS ARE ALLOWED): Use canonical character/persona definitions for core identity and build, while tracking the chat history above chronologically up to the target message for ACTUAL CURRENT OUTFIT and CURRENT EXTERNAL/PHYSICAL STATE in this exact moment — never fall back to outdated clothes when the scene changed them!',
     '2. CAMERA, CROP & ANTI-TEMPLATE VARIETY: Invent a genuinely fresh spatial composition, camera angle, viewing height, and exact frame crop tailored to this exact moment and distinct from recently used layouts — describe ONLY anatomy, garments, and details that physically fall inside your chosen frame crop.',
     '3. MULTI-ART SERIES (WHEN COUNT > 1): Every requested artwork MUST show a genuinely different angle, card, page, sub-focus, or sequential beat — NEVER produce duplicate or near-identical prompts!',
-    '4. STRICT STYLE SEPARATION & META-TAG HYGIENE: Keep rendering brushwork/medium neutral so the external style preset controls paint/render texture, EXCEPT when structural layout words (multi-panel comic page, panel borders, gutters, speech bubbles, concept sheet sub-views) are required by the selected mode below. When user refining prompts contain meta-rules, framing directives, or XML tags, OBEY their creative/framing instructions completely, and NEVER copy the XML tags, raw tag names, rule titles, or negative meta-words verbatim into the visual prompt — translate their intent directly into positive visual staging!',
+    '4. FORMAT RESPECT & META-TAG HYGIENE: For pure standalone scene illustrations without a specific comic/concept format, keep medium/brushwork unforced so the user\'s external style preset works cleanly; whenever a specific Comic format (Manhwa, Bara, Manga, Western comic, 4-koma), Concept Art, or Custom Button format IS selected below, you MUST explicitly write that chosen format and its presentation directly into the image prompt with full creative freedom adapted to the roleplay context! When user refining prompts contain meta-rules or XML tags, obey their intent completely and NEVER copy raw XML tag names or negative meta-words verbatim into the image prompt.',
+    '5. ARTWORK & PROMPT-INTENT DESCRIPTION (ZERO OLD CHAT RETELLING!): Write [[PA_NOTE]] / hidden_description STRICTLY in the primary language of the roleplay chat (Russian when chat is in Russian; 4-8 sentences) describing what is actually drawn ON THE GENERATED ARTWORK ITSELF AND fulfilling any symbolic meaning, prophecy, news/clue content, or plot progression requested by the selected button, Story Development mode, or user refinement. NEVER waste words retelling old chat chronology, past timestamps, or events that already happened in earlier chat messages!',
 ].join('\n');
 
 export function resolveBuiltinAllowCharacters(actionKind) {
@@ -251,7 +262,7 @@ export function buildArtbookPresetCorrectionPrompt({
     if (isRefinementDoctor) {
         lines.push('- Output ONLY [[PA_CAPTION]]...[[/PA_CAPTION]] and [[PA_PROMPT]]...[[/PA_PROMPT]] (100% English visual prompt inside [[PA_PROMPT]], zero JSON!).');
     } else {
-        lines.push(`- Output ONLY the exact tags [[PA_TITLE]], [[PA_LAYOUT]], and [[PA_ART]] (containing [[PA_CAPTION]], [[PA_CHARS]], [[PA_ASPECT]], ${wantVisibleStory ? '[[PA_STORY]], ' : ''}and 100% English [[PA_PROMPT]]) — zero JSON, zero separate scene retellings, and zero text outside tags!`);
+        lines.push(`- Output ONLY the exact tags [[PA_TITLE]], [[PA_CATEGORY]], [[PA_LAYOUT]], [[PA_NOTE]] (describing ONLY the artwork itself in chat language, ZERO chat history retelling!), and [[PA_ART]] (containing [[PA_CAPTION]], [[PA_CHARS]], [[PA_ASPECT]], ${wantVisibleStory ? '[[PA_STORY]], ' : ''}and 100% English [[PA_PROMPT]]) — zero JSON and zero text outside tags!`);
     }
     return lines.join('\n');
 }
@@ -386,7 +397,7 @@ export function buildInstantArtbookTask({
             effectiveAllowChars
                 ? 'Ground the visual depiction faithfully in the current roleplay scene above, preserving characters\' exact current clothing, physical state, and props.'
                 : 'Ground the object, map, or environment faithfully in the current roleplay scene above with ZERO people or characters present.',
-            'ZERO REDUNDANT SCENE RETELLING: Do NOT write any separate Russian prose description or scene summary — invest 100% of your output into the English visual_prompt!',
+            'ARTWORK DESCRIPTION FOCUS: In [[PA_NOTE]] / hidden_description, describe the visual artwork itself AND any symbolic interpretation, omen, text/headline, or narrative hook requested by the button/user prompt (4-8 sentences in chat language) — NEVER summarize or retell what happened earlier in the roleplay chat!',
         ].join('\n'));
     }
 
@@ -505,7 +516,9 @@ export function buildInstantArtbookTask({
             '\n### STRICT TAGGED OUTPUT FORMAT (PLAIN TAGS ONLY — DO NOT USE JSON!):',
             'Output strictly using these exact bracket tags (repeat [[PA_ART]]...[[/PA_ART]] for each requested artwork):',
             '[[PA_TITLE]]Короткое название на языке чата[[/PA_TITLE]]',
+            '[[PA_CATEGORY]]Свободно придуманная смысловая категория для ролевого ИИ на языке чата в 2-5 слов без слов про иллюстрацию, картинку или арт[[/PA_CATEGORY]]',
             '[[PA_LAYOUT]]4-8 word English summary of spatial layout / camera angle[[/PA_LAYOUT]]',
+            '[[PA_NOTE]]Описание самого рисунка и заложенного промптом смысла/события на языке чата (что изображено на арте, символы, надписи, знамение или поворот сюжета — БЕЗ пересказа старых сообщений чата!)[[/PA_NOTE]]',
             '[[PA_ART]]',
             '[[PA_CAPTION]]Короткий заголовок кадра[[/PA_CAPTION]]',
             `[[PA_CHARS]]${!effectiveAllowChars ? 'none' : 'both | char_only | user_only | none'}[[/PA_CHARS]]`,
@@ -530,7 +543,7 @@ export function buildInstantArtbookTask({
 
     const jsonSystem = [
         CORE_DIRECTOR_RULES,
-        `5. Return valid JSON with keys {"overall_title": "...", "layout_signature": "...", "artworks": [{"caption": "...", ${wantVisibleStory ? '"story_caption": "...", ' : ''}"characters_in_frame": "...", "aspect_ratio": "...", "visual_prompt": "..."}]}.`,
+        `6. Return valid JSON with keys {"overall_title": "...", "context_category": "...", "hidden_description": "...", "layout_signature": "...", "artworks": [{"caption": "...", ${wantVisibleStory ? '"story_caption": "...", ' : ''}"characters_in_frame": "...", "aspect_ratio": "...", "visual_prompt": "..."}]}.`, 
     ].join('\n');
 
     return {
