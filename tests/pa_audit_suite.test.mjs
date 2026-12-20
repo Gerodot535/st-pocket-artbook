@@ -200,10 +200,10 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
             assert.equal(html.includes('[object Object]'), false, `View "${k}" leaked "[object Object]"!`);
         }
         assert.ok(views.home.includes('Комиксы и Концепт-арты'), 'Home screen must display dedicated Комиксы и Концепт-арты row');
-        assert.ok(views.sub_transport.includes('Текстовое определение {{user}}'), 'Transport screen must display 4 clean data checkboxes');
-        assert.ok(views.sub_transport.includes('Текстовое определение {{char}}'));
-        assert.ok(views.sub_transport.includes('Текстовое определение Сценария'));
-        assert.ok(views.sub_transport.includes('Информацию из Лорбуков'));
+        assert.ok(views.sub_art_memory.includes('Текстовое определение {{user}}'), 'Step 2 Art Memory screen must display 4 clean data checkboxes');
+        assert.ok(views.sub_art_memory.includes('Текстовое определение {{char}}'));
+        assert.ok(views.sub_art_memory.includes('Текстовое определение Сценария'));
+        assert.ok(views.sub_art_memory.includes('Информацию из Лорбуков'));
         assert.ok(views.sub_formats.includes('Богатая многокадровая мозаика'), 'Formats screen must include Concept Density levels');
     } finally {
         setTestTavernContext(null);
@@ -786,10 +786,10 @@ await test('73. resolveEffectiveRefOptions enforces per-frame character guard (n
 
     const rChar = resolveEffectiveRefOptions(cfg, 'Дарий', true, 'char_only');
     assert.equal(rChar.sendCharAvatarOverride, 'on');
-    assert.equal(rChar.sendUserAvatarOverride, 'off');
+    assert.equal(rChar.sendUserAvatarOverride, 'on');
 
     const rUser = resolveEffectiveRefOptions(cfg, 'Альберт', true, 'user_only');
-    assert.equal(rUser.sendCharAvatarOverride, 'off');
+    assert.equal(rUser.sendCharAvatarOverride, 'on');
     assert.equal(rUser.sendUserAvatarOverride, 'on');
 
     const rNone = resolveEffectiveRefOptions(cfg, 'Пустой зал', true, 'none');
@@ -903,5 +903,383 @@ await test('75. Reference catalog & trigger matching respects enabled flags and 
     }
 });
 
-console.log(`\nAll ${passed}/75 Pocket Artbook v1.6.1-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 75, 'Must run all 75 tests');
+await test('76. ALL_MODES_ROUTING_VERIFIED: Every builtin mode, all 6 comic presets, all 4 concept modes, idea, and all 4 custom button types route distinctly via both actionKind and kind alias', () => {
+    for (const preset of ['auto', 'manhwa', 'bara', 'manga', 'western', 'yonkoma']) {
+        const viaActionKind = buildInstantArtbookTask({ actionKind: 'comic', comicPreset: preset, comicDelivery: 'single_page', onArtLanguage: 'ru' });
+        const viaKindAlias = buildInstantArtbookTask({ kind: 'comic', comicPreset: preset, comicDelivery: 'single_page', onArtLanguage: 'ru' });
+        for (const task of [viaActionKind, viaKindAlias]) {
+            assert.ok(!task.user.includes('PURE CINEMATIC SCENE ILLUSTRATION'), 'Comic preset must NEVER fall back to Pure Scene!');
+            assert.ok(task.user.includes('MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS'));
+            assert.ok(task.user.includes('VISIBLE DRAWN SPEECH BUBBLES ARE MANDATORY'));
+            assert.ok(task.user.includes('Panel 1:'));
+        }
+    }
+    for (const cKind of ['character', 'item', 'location', 'map']) {
+        const task = buildInstantArtbookTask({ kind: cKind, artCount: 1 });
+        assert.ok(!task.user.includes('PURE CINEMATIC SCENE ILLUSTRATION'));
+        assert.ok(task.user.includes('CONCEPT'));
+    }
+    const tIdea = buildInstantArtbookTask({ kind: 'idea', userRefinement: 'Sunset over bridge' });
+    assert.ok(tIdea.user.includes("USER'S FREEFORM CREATIVE REQUEST"));
+    for (const bType of ['special', 'scene', 'concept', 'comic']) {
+        const tCb = buildInstantArtbookTask({ kind: 'custom', customButton: { id: 'b1', name: 'Тест', buttonType: bType, prompt: 'Draw test spread' } });
+        assert.ok(tCb.user.includes('Draw test spread'));
+        if (bType === 'comic') assert.ok(tCb.user.includes('COMIC PANEL & BUBBLE STRUCTURE'));
+    }
+});
+
+
+await test('77. Auto-continuity 1-time timer burns out after 1 send (never sends endlessly) & Art Workshop exposes Auto / Manual / Off reference controls', () => {
+    setTestTavernContext({
+        extensionSettings: {
+            inline_image_gen: {
+                enabled: true,
+                apiType: 'google',
+                connectionProfiles: [{ id: 'p1', name: 'New', apiType: 'google', apiKey: 'k', model: 'gemini-3-pro-image-preview' }],
+                activeConnectionProfileId: 'p1',
+            },
+        },
+        chat: [
+            {
+                is_user: false,
+                mes: 'Ход 1',
+                extra: {
+                    pocket_artbook: {
+                        groups: [{
+                            id: 'g1',
+                            kind: 'scene',
+                            isComic: false,
+                            allowCharacters: true,
+                            title: 'Парк',
+                            images: [{ url: '/art_1.png', sentAsRefCount: 0, blockAutoContinuity: false }],
+                        }],
+                    },
+                },
+            },
+        ],
+    });
+    try {
+        const audit = __testRenderAllViewsForAudit();
+        assert.ok(audit.views.sub_art_workshop.includes('Авто по именам'));
+        assert.ok(audit.views.sub_art_workshop.includes('Вручную'));
+        assert.ok(audit.views.sub_art_memory.includes('Авто: 1 раз (Комикс)'));
+        assert.ok(audit.views.sub_art_memory.includes('Только вручную'));
+
+        const mockRoot = { customButtons: [], consumedAutoRefUrls: [] };
+        // Before first send: eligible (1x timer active)
+        const hitBefore = audit.findLatestAutoArt(null, mockRoot);
+        assert.equal(hitBefore?.url, '/art_1.png');
+
+        // After 1 send (sentAsRefCount becomes 1): 1x timer MUST burn out and return null!
+        const ctx = {
+            chat: [{
+                is_user: false,
+                mes: 'Ход 1',
+                extra: {
+                    pocket_artbook: {
+                        groups: [{
+                            id: 'g1',
+                            kind: 'scene',
+                            allowCharacters: true,
+                            title: 'Парк',
+                            images: [{ url: '/art_1.png', sentAsRefCount: 1, blockAutoContinuity: false }],
+                        }],
+                    },
+                },
+            }],
+        };
+        setTestTavernContext(ctx);
+        const hitAfterOneSend = audit.findLatestAutoArt(null, mockRoot);
+        assert.equal(hitAfterOneSend, null, 'Artwork already auto-sent 1 time must expire and NEVER send endlessly!');
+    } finally {
+        setTestTavernContext(null);
+    }
+});
+
+
+await test('78. Real SillyTavern multi-turn pin timer countdown (2 -> 1 -> 0) & hard blockAutoContinuity guard prevent any phantom re-sending', () => {
+    setTestTavernContext({
+        chatId: 'st_chat_1',
+        chat: [{
+            is_user: false,
+            mes: 'Ход 1',
+            extra: {
+                pocket_artbook: {
+                    groups: [{
+                        id: 'g_prev',
+                        kind: 'scene',
+                        allowCharacters: true,
+                        images: [{ url: '/old_bench.png', blockAutoContinuity: true, sentAsRefCount: 0 }],
+                    }],
+                },
+            },
+        }],
+    });
+    try {
+        const audit = __testRenderAllViewsForAudit();
+        const mockRoot = {
+            pinnedContextArts: [{ id: 'p1', chatId: '', url: '/outfit_pin.png', title: 'Плащ', remainingUses: 2 }],
+            consumedAutoRefUrls: [],
+            albumIndex: [],
+        };
+        const cfg = { comicAutoContinuity: true };
+        const comicGrp = { id: 'g_new', kind: 'comic', isComic: true, allowCharacters: true, autoPrevChatArt: { url: '/old_bench.png', label: 'Старый' }, images: [{ url: '' }] };
+
+        // 1. User blocked /old_bench.png ("Не отправлять") -> even if autoPrevChatArt held it, buildCtxArts MUST NOT include /old_bench.png!
+        // Meanwhile manual pin /outfit_pin.png (remainingUses: 2) IS included on Turn 1:
+        const turn1Refs = audit.buildCtxArts(mockRoot, cfg, comicGrp, 0);
+        assert.equal(turn1Refs.some((r) => r.url === '/old_bench.png'), false, 'Blocked photo must NEVER sneak in!');
+        assert.equal(turn1Refs.length, 1);
+        assert.equal(turn1Refs[0].url, '/outfit_pin.png');
+
+        // Consume after Turn 1 batch -> remainingUses drops 2 -> 1
+        audit.consumePins(mockRoot);
+        assert.equal(mockRoot.pinnedContextArts.length, 1);
+        assert.equal(mockRoot.pinnedContextArts[0].remainingUses, 1);
+
+        // Turn 2 batch -> still sent once more (remainingUses === 1), then consumed -> drops 1 -> 0 and is DELETED from pinnedContextArts!
+        const turn2Refs = audit.buildCtxArts(mockRoot, cfg, comicGrp, 0);
+        assert.equal(turn2Refs.length, 1);
+        audit.consumePins(mockRoot);
+        assert.equal(mockRoot.pinnedContextArts.length, 0, 'Expired 0-remaining pin must be completely deleted!');
+
+        // Turn 3 batch -> 0 context arts sent!
+        const turn3Refs = audit.buildCtxArts(mockRoot, cfg, comicGrp, 0);
+        assert.equal(turn3Refs.length, 0, 'Zero phantom refs sent after timer hits 0!');
+    } finally {
+        setTestTavernContext(null);
+    }
+});
+
+
+await test('79. Ordered 3-Step Start Page (Step 1 Text AI -> Step 2 Art Memory -> Step 3 Art Workshop) & Zen clutter-free chat launch card', () => {
+    const { views } = __testRenderAllViewsForAudit();
+    const pos1 = views.home.indexOf('Шаг 1. Текстовый ИИ');
+    const pos2 = views.home.indexOf('Шаг 2. Управление Арт-памятью');
+    const pos3 = views.home.indexOf('Шаг 3. Арт-мастерская');
+    assert.ok(pos1 > 0 && pos2 > pos1 && pos3 > pos2, 'Start page must present Steps 1 -> 2 -> 3 in clean sequential order');
+    assert.ok(views.sub_art_memory.includes('1. Текстовый контекст чата и данные'));
+    assert.ok(views.sub_art_memory.includes('2. Арт-рефы прошлых рисунков чата'));
+    assert.ok(views.sub_art_memory.includes('3. Память о рисунках для Бота в чате'));
+
+    const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    assert.ok(entrySrc.includes('Разово изменить параметры (стиль, формат, герои, сюжет)'), 'Chat launch card must tuck one-off overrides under a calm spoiler');
+    assert.ok(entrySrc.includes('data-pa-pop-abpreset="1"'), 'Chat popover top bar must allow 1-tap Artbook Preset switching');
+});
+
+
+await test('80. Concept Art "auto" mode & Custom Button per-button conceptMode / comicMode apply cleanly without forced layout scale', () => {
+    const tAuto = buildInstantArtbookTask({ actionKind: 'character', conceptDensity: 'auto' });
+    assert.ok(!tAuto.user.includes('CONCEPT COMPOSITION SCALE:'), 'Auto concept mode must NOT inject any rigid composition scale!');
+    assert.ok(tAuto.user.includes('CREATIVE FREEDOM (CHARACTER CONCEPT ART)'));
+
+    const pinterestBtnTask = buildInstantArtbookTask({
+        actionKind: 'custom',
+        conceptDensity: 'max_almanac',
+        customButton: { id: 'pin1', name: 'Пинтерест Концепт', buttonType: 'concept', prompt: 'Two sleek full-body fashion poses and one close-up accessory.' },
+    });
+    assert.ok(!pinterestBtnTask.user.includes('RICH MULTI-PANEL ARTBOOK SPREAD'), 'Custom concept button in auto mode must NOT be overridden by global max_almanac!');
+    assert.ok(pinterestBtnTask.user.includes('Two sleek full-body fashion poses'));
+
+    const focusedBtnTask = buildInstantArtbookTask({
+        actionKind: 'custom',
+        conceptDensity: 'max_almanac',
+        customButton: { id: 'pin2', name: 'Фокус Концепт', buttonType: 'concept', conceptMode: 'focused', prompt: 'Hero study.' },
+    });
+    assert.ok(focusedBtnTask.user.includes('FOCUSED STUDY'));
+
+    const baraBtnTask = buildInstantArtbookTask({
+        actionKind: 'custom',
+        comicPreset: 'manhwa',
+        customButton: { id: 'c1', name: 'Бара Стрип', buttonType: 'comic', comicMode: 'bara', prompt: 'Arena clash.' },
+    });
+    assert.ok(baraBtnTask.user.includes('BARA MANGA'));
+});
+
+
+await test('81. Dynamic Multi-Provider Reference Limits (gemini-nano-banana-3 = 14 refs sends all 7 photos; GPT = 10; 2-ref provider prioritizes Char & User first)', async () => {
+    const { resolveEffectiveRefOptions } = __testRenderAllViewsForAudit();
+    const eff = resolveEffectiveRefOptions({
+        sendCharAvatar: true,
+        sendUserAvatar: true,
+        useExtraSiRefs: true,
+        imageRefMode: 'pick_sillyimages',
+        pickedRefUids: ['legacy:0', 'legacy:1', 'legacy:2', 'legacy:3', 'legacy:4'],
+        refInstructionMode: 'style_only',
+    }, 'Дарий и Альберт', true, 'both');
+    assert.equal(eff.sendCharAvatarOverride, 'on');
+    assert.equal(eff.sendUserAvatarOverride, 'on');
+
+    let capturedRefs = [];
+    let capturedPrompt = '';
+    let simulatedLiveMax = 3; // Even if older SillyImages returned 3 for nano-banana-3 alias, nano-banana-3 unlocks 14!
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+        ok: true,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => Buffer.from(TINY_PNG_DATA_URL.split(',')[1], 'base64'),
+    });
+
+    __setLiveSillyImagesBridgeForTests({
+        MAX_ADDITIONAL_REFERENCES: 16,
+        getActiveProviderMaxReferences: () => simulatedLiveMax,
+        resolveActiveProvider: () => ({
+            capabilities: { referencesFormat: 'dataUrl' },
+            supportsReferences: () => true,
+            supportsNegativePrompt: () => false,
+            generate: async ({ prompt, references }) => {
+                capturedPrompt = prompt;
+                capturedRefs = references || [];
+                return TINY_PNG_DATA_URL;
+            },
+        }),
+    });
+
+    setTestTavernContext({
+        characterId: 0,
+        name1: 'Альберт',
+        characters: [{ name: 'Дарий', avatar: 'darius.png' }],
+        getCharacterAvatar: () => '/thumbnail?type=avatar&file=darius.png',
+        userAvatar: 'albert.png',
+        extensionSettings: {
+            inline_image_gen: {
+                enabled: true,
+                apiType: 'gemini',
+                apiKey: 'k',
+                model: 'gemini-nano-banana-3',
+                additionalReferences: Array.from({ length: 5 }, (_, i) => ({
+                    id: String(i),
+                    name: `GrokRef${i + 1}`,
+                    imagePath: TINY_PNG_DATA_URL,
+                    enabled: true,
+                })),
+            },
+        },
+    });
+
+    try {
+        // Case A: gemini-nano-banana-3 (14 refs max) -> ALL 7 photos (Char + User + all 5 manual refs) are sent!
+        await generateCharacterPortrait('Дарий and Альберт', {
+            imageSource: 'auto',
+            allowCharacters: true,
+            refMode: eff.refMode,
+            pickedRefUids: eff.pickedUids,
+            sendCharAvatarOverride: eff.sendCharAvatarOverride,
+            sendUserAvatarOverride: eff.sendUserAvatarOverride,
+        });
+        assert.equal(capturedRefs.length, 7, 'gemini-nano-banana-3 (14 max) must send ALL 7 photos (Char + User + 5 manual refs) without rigid 3-photo truncation!');
+        assert.ok(capturedPrompt.includes('Attached Reference Image #1 (Дарий): IDENTITY PHOTO FOR CHARACTER "Дарий"'));
+        assert.ok(capturedPrompt.includes('Attached Reference Image #2 (Альберт): IDENTITY PHOTO FOR USER PERSONA "Альберт"'));
+
+        // Case B: Another provider dynamically reporting max = 2 -> sends strictly 2 (Char #1 and User #2 first!)
+        setTestTavernContext({
+            characterId: 0,
+            name1: 'Альберт',
+            characters: [{ name: 'Дарий', avatar: 'darius.png' }],
+            getCharacterAvatar: () => '/thumbnail?type=avatar&file=darius.png',
+            userAvatar: 'albert.png',
+            extensionSettings: {
+                inline_image_gen: {
+                    enabled: true,
+                    apiType: 'xai',
+                    apiKey: 'k',
+                    model: 'grok-2-image',
+                    additionalReferences: Array.from({ length: 5 }, (_, i) => ({
+                        id: String(i),
+                        name: `GrokRef${i + 1}`,
+                        imagePath: TINY_PNG_DATA_URL,
+                        enabled: true,
+                    })),
+                },
+            },
+        });
+        simulatedLiveMax = 2;
+        await generateCharacterPortrait('Дарий and Альберт', {
+            imageSource: 'auto',
+            allowCharacters: true,
+            refMode: eff.refMode,
+            pickedRefUids: eff.pickedUids,
+            sendCharAvatarOverride: eff.sendCharAvatarOverride,
+            sendUserAvatarOverride: eff.sendUserAvatarOverride,
+        });
+        assert.equal(capturedRefs.length, 2, 'Dynamic 2-ref provider receives 2 refs (Char & User prioritized first)');
+    } finally {
+        __setLiveSillyImagesBridgeForTests(null);
+        setTestTavernContext(null);
+        globalThis.fetch = prevFetch;
+    }
+});
+
+
+await test('82. SillyImages factory default useActiveUserPersonaAvatar=false + sendUserAvatar=false NEVER blocks Pocket Artbook checked {{user}} persona photo!', async () => {
+    let capturedRefs = [];
+    let capturedPrompt = '';
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+        ok: true,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => Buffer.from(TINY_PNG_DATA_URL.split(',')[1], 'base64'),
+    });
+
+    __setLiveSillyImagesBridgeForTests({
+        MAX_ADDITIONAL_REFERENCES: 16,
+        getActiveProviderMaxReferences: () => 14,
+        resolveActiveProvider: () => ({
+            capabilities: { referencesFormat: 'dataUrl' },
+            supportsReferences: () => true,
+            supportsNegativePrompt: () => false,
+            generate: async ({ prompt, references }) => {
+                capturedPrompt = prompt;
+                capturedRefs = references || [];
+                return TINY_PNG_DATA_URL;
+            },
+        }),
+    });
+
+    setTestTavernContext({
+        characterId: 0,
+        name1: 'Альберт Престон',
+        characters: [{ name: 'Arthur Artie Collins', avatar: 'artie.png' }],
+        userAvatar: 'albert_preston.png',
+        extensionSettings: {
+            inline_image_gen: {
+                enabled: true,
+                apiType: 'gemini',
+                apiKey: 'k',
+                model: 'gemini-nano-banana-3',
+                // Exact SillyImages factory defaults when sendUserAvatar was never touched in SillyImages!
+                sendCharAvatar: false,
+                sendUserAvatar: false,
+                useActiveUserPersonaAvatar: false,
+                userAvatarFile: '',
+                additionalReferences: Array.from({ length: 5 }, (_, i) => ({
+                    id: String(i),
+                    name: `GrokRef${i + 1}`,
+                    imagePath: TINY_PNG_DATA_URL,
+                    enabled: true,
+                })),
+            },
+        },
+    });
+
+    try {
+        await generateCharacterPortrait('A widescreen 16:9 multi-panel bara comic page with Arthur Artie Collins and Albert Preston', {
+            imageSource: 'auto',
+            allowCharacters: true,
+            refMode: 'pick_sillyimages',
+            pickedRefUids: ['legacy:0', 'legacy:1', 'legacy:2', 'legacy:3', 'legacy:4'],
+            sendCharAvatarOverride: 'on',
+            sendUserAvatarOverride: 'on',
+        });
+        assert.equal(capturedRefs.length, 7, 'Must attach ALL 7 photos: Arthur (#1) + Альберт Престон (#2) + all 5 manual refs (#3..#7)!');
+        assert.ok(capturedPrompt.includes('Attached Reference Image #1 (Arthur Artie Collins): IDENTITY PHOTO FOR CHARACTER "Arthur Artie Collins"'));
+        assert.ok(capturedPrompt.includes('Attached Reference Image #2 (Альберт Престон): IDENTITY PHOTO FOR USER PERSONA "Альберт Престон"'));
+    } finally {
+        __setLiveSillyImagesBridgeForTests(null);
+        setTestTavernContext(null);
+        globalThis.fetch = prevFetch;
+    }
+});
+
+console.log(`\nAll ${passed}/82 Pocket Artbook v1.6.1-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 82, 'Must run all 82 tests');

@@ -1,8 +1,8 @@
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl } from './pab_core_utils.js?v=1.6.1-beta-mxukoy83';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.6.1-beta-mxukoy83';
+import { getTavernContext, urlToDataUrl } from './pab_core_utils.js?v=1.6.1-beta-mxvenbnp';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.6.1-beta-mxvenbnp';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;

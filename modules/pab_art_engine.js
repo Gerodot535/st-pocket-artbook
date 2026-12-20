@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.6.1-beta-mxukoy83';
+} from './pab_core_utils.js?v=1.6.1-beta-mxvenbnp';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -316,6 +316,9 @@ export function getModelMaxReferenceImages(imgCfg) {
             }
             if (typeof liveSillyImagesBridge.getActiveProviderMaxReferences === 'function') {
                 const liveMax = Number(liveSillyImagesBridge.getActiveProviderMaxReferences(siSettings));
+                if (/nano[- ]banana[- ][2-9]\b/.test(model) && liveMax > 0 && liveMax < 14) {
+                    return 14;
+                }
                 if (Number.isFinite(liveMax) && liveMax >= 0) return liveMax;
             }
             const capMax = Number(liveProvider.capabilities?.referencesMaxCount);
@@ -325,7 +328,7 @@ export function getModelMaxReferenceImages(imgCfg) {
 
     // 2. Offline / unit-test fallback when live SillyImages ES modules are not mounted
     const classifyGem = (m) => {
-        if (m.includes('gemini-3.1-flash-image') || m.includes('nano-banana-2') || m.includes('nano banana 2')) return 14;
+        if (m.includes('gemini-3.1-flash-image') || /nano[- ]banana[- ][2-9]\b/.test(m) || m.includes('gemini-4')) return 14;
         if (m.includes('gemini-3-pro-image') || m.includes('nano-banana-pro') || m.includes('nano banana pro')) return 11;
         if (m.includes('gemini-2.5-flash-image') || m.includes('nano-banana')) return 3;
         return 0;
@@ -341,7 +344,7 @@ export function getModelMaxReferenceImages(imgCfg) {
         return 3;
     }
     if (apiType === 'openai' || apiType === 'electronhub') {
-        if (model.includes('gpt-image')) return apiType === 'electronhub' ? 1 : 5;
+        if (model.includes('gpt-image')) return apiType === 'electronhub' ? 1 : 10;
         if ((model.includes('flux') && model.includes('kontext')) || model.includes('dall-e-2')) return 1;
         return 0;
     }
@@ -1982,6 +1985,92 @@ export function matchSillyImagesReferencesByText(sourcePref = 'auto', searchText
     return matched.slice(0, Math.max(1, maxRefs));
 }
 
+let cachedStPersonasModule = null;
+async function resolveLiveStUserAvatarUrl(ctx, siCfg) {
+    // 1. If SillyImages explicitly has sendUserAvatar ON with a custom non-persona file chosen, honor it;
+    //    OTHERWISE ALWAYS read the user's active SillyTavern 1.19.0 Persona avatar!
+    if (siCfg?.sendUserAvatar && siCfg?.useActiveUserPersonaAvatar === false && String(siCfg?.userAvatarFile || '').trim()) {
+        const customFile = String(siCfg.userAvatarFile).trim();
+        return customFile.startsWith('/') ? customFile : `/User Avatars/${encodeURIComponent(customFile)}`;
+    }
+
+    // 2. Direct context / test field
+    const direct = String(ctx?.userAvatar || globalThis.user_avatar || '').trim();
+    if (direct) {
+        return direct.startsWith('/') || direct.startsWith('data:') || /^https?:\/\//i.test(direct)
+            ? direct
+            : `/User Avatars/${encodeURIComponent(direct)}`;
+    }
+
+    // 3. Official SillyTavern 1.19.0 ES Module personas.js (exact paths from SillyImages)
+    if (isRealBrowserRuntime()) {
+        for (const cand of ['/scripts/personas.js', '../../../personas.js', '../../../../personas.js']) {
+            try {
+                if (!cachedStPersonasModule) {
+                    cachedStPersonasModule = await import(cand);
+                }
+                const activeId = String(cachedStPersonasModule?.user_avatar || '').trim();
+                if (activeId) {
+                    if (typeof cachedStPersonasModule?.getUserAvatar === 'function') {
+                        const resolved = String(cachedStPersonasModule.getUserAvatar(activeId) || '').trim();
+                        if (resolved) return resolved.startsWith('/') ? resolved : `/${resolved.replace(/^\/+/, '')}`;
+                    }
+                    return `/User Avatars/${encodeURIComponent(activeId)}`;
+                }
+            } catch {}
+        }
+        // 4. Live DOM fallback (#user_avatar_block selected persona or user message avatar in #chat)
+        try {
+            const selPersonaEl = document.querySelector('#user_avatar_block .avatar-container.selected img, #user_avatar_block .avatar.selected img, #persona_Controls img.avatar');
+            const domSrc = selPersonaEl?.getAttribute('src') || '';
+            if (domSrc && !domSrc.includes('img_not_found')) return domSrc;
+            const userMesImgs = document.querySelectorAll('#chat .mes[is_user="true"] .avatar img');
+            if (userMesImgs.length > 0) {
+                const lastSrc = userMesImgs[userMesImgs.length - 1]?.getAttribute('src') || '';
+                if (lastSrc && !lastSrc.includes('img_not_found')) return lastSrc;
+            }
+        } catch {}
+    }
+
+    const fallbackFile = String(siCfg?.userAvatarFile || '').trim();
+    if (fallbackFile) {
+        return fallbackFile.startsWith('/') ? fallbackFile : `/User Avatars/${encodeURIComponent(fallbackFile)}`;
+    }
+    return '';
+}
+
+function resolveLiveStCharAvatarInfo(ctx) {
+    if (!ctx) return null;
+    if (ctx.characterId !== undefined && ctx.characterId !== null && Number(ctx.characterId) >= 0) {
+        const ch = ctx.characters?.[ctx.characterId];
+        let avUrl = '';
+        if (typeof ctx.getCharacterAvatar === 'function') {
+            try { avUrl = String(ctx.getCharacterAvatar(ctx.characterId) || '').trim(); } catch {}
+        }
+        if (!avUrl && ch?.avatar) {
+            avUrl = ch.avatar.startsWith('/') || ch.avatar.startsWith('data:')
+                ? ch.avatar
+                : `/characters/${encodeURIComponent(ch.avatar)}`;
+        }
+        if (avUrl) {
+            return { name: String(ch?.name || ctx.name2 || 'Character').trim() || 'Character', url: avUrl };
+        }
+    }
+    if (isRealBrowserRuntime()) {
+        try {
+            const botMes = document.querySelectorAll('#chat .mes[is_user="false"]:not([is_system="true"])');
+            if (botMes.length > 0) {
+                const lastBot = botMes[botMes.length - 1];
+                const img = lastBot.querySelector('.avatar img');
+                const src = img?.getAttribute('src') || '';
+                const nm = lastBot.getAttribute('ch_name') || ctx.name2 || 'Character';
+                if (src) return { name: String(nm).trim() || 'Character', url: src };
+            }
+        } catch {}
+    }
+    return null;
+}
+
 async function resolveActiveReferencePayloadList({
     sourcePref = 'auto',
     refMode = 'off',
@@ -2102,45 +2191,44 @@ async function resolveActiveReferencePayloadList({
 
         if (ctx && (wantCharAv || wantUserAv)) {
             const priorityAvatars = [];
-            if (wantCharAv && ctx.characterId !== undefined && ctx.characterId !== null && ctx.characters?.[ctx.characterId]?.avatar) {
-                const ch = ctx.characters[ctx.characterId];
-                const charLabel = String(ch.name || 'Character').trim() || 'Character';
-                const charSignedDesc = `IDENTITY PHOTO FOR CHARACTER "${charLabel}": Match this exact face, hair, eye color, and build whenever "${charLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
-                const avPath = `/characters/${encodeURIComponent(ch.avatar)}`;
-                const existingIdx = rawItems.findIndex((x) => x.imagePath === avPath || x.kind === 'char_lib');
-                if (existingIdx >= 0) {
-                    const [lifted] = rawItems.splice(existingIdx, 1);
-                    priorityAvatars.push({
-                        ...lifted,
-                        description: lifted.description ? `${charSignedDesc} ${lifted.description}` : charSignedDesc,
-                        _isHeroIdentity: true,
-                    });
-                } else {
-                    priorityAvatars.push({
-                        name: charLabel,
-                        imagePath: avPath,
-                        description: charSignedDesc,
-                        bookName: 'SillyImages',
-                        _matchSource: `Фото Персонажа (${charLabel})`,
-                        _isHeroIdentity: true,
-                    });
+            if (wantCharAv) {
+                const charInfo = resolveLiveStCharAvatarInfo(ctx);
+                if (charInfo?.url) {
+                    const charLabel = charInfo.name;
+                    const charSignedDesc = `IDENTITY PHOTO FOR CHARACTER "${charLabel}": Match this exact face, hair, eye color, and build whenever "${charLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
+                    const avPath = charInfo.url;
+                    const existingIdx = rawItems.findIndex((x) => x.imagePath === avPath || x.kind === 'char_lib');
+                    if (existingIdx >= 0) {
+                        const [lifted] = rawItems.splice(existingIdx, 1);
+                        priorityAvatars.push({
+                            ...lifted,
+                            imagePath: lifted.imagePath || avPath,
+                            description: lifted.description ? `${charSignedDesc} ${lifted.description}` : charSignedDesc,
+                            _isHeroIdentity: true,
+                        });
+                    } else {
+                        priorityAvatars.push({
+                            name: charLabel,
+                            imagePath: avPath,
+                            description: charSignedDesc,
+                            bookName: 'SillyImages',
+                            _matchSource: `Фото Персонажа (${charLabel})`,
+                            _isHeroIdentity: true,
+                        });
+                    }
                 }
             }
             if (wantUserAv) {
-                let uFile = '';
-                if (!siCfg || siCfg.useActiveUserPersonaAvatar !== false) {
-                    uFile = String(ctx.userAvatar || globalThis.user_avatar || '').trim();
-                }
-                if (!uFile && siCfg) uFile = String(siCfg.userAvatarFile || '').trim();
-                if (uFile) {
+                const uPath = await resolveLiveStUserAvatarUrl(ctx, siCfg);
+                if (uPath) {
                     const userLabel = String(ctx.name1 || 'User').trim() || 'User';
                     const userSignedDesc = `IDENTITY PHOTO FOR USER PERSONA "${userLabel}": Match this exact face, hair, eye color, and build whenever "${userLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
-                    const uPath = uFile.startsWith('/') ? uFile : `/User Avatars/${encodeURIComponent(uFile)}`;
                     const existingIdx = rawItems.findIndex((x) => x.imagePath === uPath || x.kind === 'user_lib');
                     if (existingIdx >= 0) {
                         const [lifted] = rawItems.splice(existingIdx, 1);
                         priorityAvatars.push({
                             ...lifted,
+                            imagePath: lifted.imagePath || uPath,
                             description: lifted.description ? `${userSignedDesc} ${lifted.description}` : userSignedDesc,
                             _isHeroIdentity: true,
                         });
@@ -2165,9 +2253,24 @@ async function resolveActiveReferencePayloadList({
     for (const item of rawItems.slice(0, cap)) {
         if (item.imagePath) {
             try {
-                const dUrl = item.imagePath.startsWith('data:')
-                    ? item.imagePath
-                    : await urlToDataUrl(item.imagePath, signal, timeoutMs);
+                let dUrl = '';
+                if (item.imagePath.startsWith('data:')) {
+                    dUrl = item.imagePath;
+                } else {
+                    try {
+                        dUrl = await urlToDataUrl(item.imagePath, signal, timeoutMs);
+                    } catch (e1) {
+                        if (item.imagePath.startsWith('/characters/')) {
+                            const rawFile = decodeURIComponent(item.imagePath.slice('/characters/'.length));
+                            dUrl = await urlToDataUrl(`/thumbnail?type=avatar&file=${encodeURIComponent(rawFile)}`, signal, timeoutMs);
+                        } else if (item.imagePath.startsWith('/User Avatars/')) {
+                            const rawFile = decodeURIComponent(item.imagePath.slice('/User Avatars/'.length));
+                            dUrl = await urlToDataUrl(`/thumbnail?type=persona&file=${encodeURIComponent(rawFile)}`, signal, timeoutMs);
+                        } else {
+                            throw e1;
+                        }
+                    }
+                }
                 pushResolved(dUrl, item.description, item.name, item._matchSource || item.bookName, item.imagePath, Boolean(item._isHeroIdentity));
             } catch {
                 if (item.description) {
@@ -2498,11 +2601,11 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         signal,
         timeoutMs,
     });
+    const allValidImageRefs = resolvedRefs.filter((r) => Boolean(r.base64 && r.dataUrl));
     const imageRefs = hasLiveSiDelegation
-        ? resolvedRefs.filter((r) => Boolean(r.base64 && r.dataUrl))
-        : (maxModelRefs > 0
-            ? resolvedRefs.filter((r) => Boolean(r.base64 && r.dataUrl)).slice(0, maxModelRefs)
-            : []);
+        ? (maxModelRefs > 0 ? allValidImageRefs.slice(0, maxModelRefs) : allValidImageRefs)
+        : (maxModelRefs > 0 ? allValidImageRefs.slice(0, maxModelRefs) : []);
+    const sentDataUrlSet = new Set(imageRefs.map((r) => r.dataUrl));
     const refDescriptionsBlock = resolvedRefs
         .map((r, idx) => ({ r, idx }))
         .filter(({ r }) => Boolean(r.description) && (r.isHeroIdentity || imgCfg.sendRefDescriptions !== false))
@@ -2605,7 +2708,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 label: r.label || `Референс #${i + 1}`,
                 sourceTag: r.sourceTag || '',
                 previewUrl: r.previewUrl && !r.previewUrl.startsWith('data:') ? r.previewUrl : (r.dataUrl || ''),
-                hasImage: Boolean(r.base64 && r.dataUrl) && maxModelRefs > 0,
+                hasImage: Boolean(r.base64 && r.dataUrl) && sentDataUrlSet.has(r.dataUrl),
                 mimeType: r.mimeType || '',
                 approxKb: r.base64 ? Math.round((r.base64.length * 0.75) / 1024) : 0,
                 description: r.description || '',

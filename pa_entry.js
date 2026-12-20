@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.6.1-beta-mxukoy83';
+} from './modules/pab_core_utils.js?v=1.6.1-beta-mxvenbnp';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -19,10 +19,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.6.1-beta-mxukoy83';
+} from './modules/pab_art_engine.js?v=1.6.1-beta-mxvenbnp';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.6.1-beta-mxukoy83';
+} from './modules/pab_llm_runner.js?v=1.6.1-beta-mxvenbnp';
 import {
     STYLE_ONLY_REF_INSTRUCTION,
     SCENE_AWARE_REF_INSTRUCTION,
@@ -39,7 +39,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.6.1-beta-mxukoy83';
+} from './modules/pa_prompts.js?v=1.6.1-beta-mxvenbnp';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -51,7 +51,7 @@ import {
     parseResilientBatchJson,
     saveDataUrlZeroCompression,
     injectArtbookIntoOutgoingPrompt,
-} from './modules/pa_runtime_helpers.js?v=1.6.1-beta-mxukoy83';
+} from './modules/pa_runtime_helpers.js?v=1.6.1-beta-mxvenbnp';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -207,6 +207,7 @@ function defaultRootConfig() {
         refiningPrompts: [],
         aiHelperPromptLang: 'auto',
         pinnedContextArts: [],
+        consumedAutoRefUrls: [],
         albumIndex: [],
         recentLayouts: [],
     };
@@ -244,6 +245,8 @@ const runtime = {
     btnFormCategoryId: 'cat_custom',
     btnFormNewCatName: '',
     btnFormType: 'special',
+    btnFormConceptMode: 'auto',
+    btnFormComicMode: '',
     btnFormAllowChars: 'auto',
     btnFormScope: 'from_scene',
     btnFormWish: '',
@@ -618,12 +621,14 @@ function findLatestChatArtForComicContinuity(beforeMesId = null, root = null) {
             if (!isEligibleForComicAutoContinuity(gs[gIdx], safeRoot)) continue;
             const imgs = gs[gIdx]?.images || [];
             for (let sIdx = imgs.length - 1; sIdx >= 0; sIdx--) {
-                if (imgs[sIdx]?.url) {
+                if (imgs[sIdx]?.url && !imgs[sIdx]?.blockAutoContinuity && !(Number(imgs[sIdx]?.sentAsRefCount) >= 1) && !(safeRoot.consumedAutoRefUrls || []).includes(imgs[sIdx].url)) {
                     bestPaHit = {
                         mesId: i,
+                        groupId: gs[gIdx].id,
+                        slotIdx: sIdx,
                         url: imgs[sIdx].url,
                         label: gs[gIdx].title || 'Прошлый арт сцены',
-                        sourceTag: 'Авто-преемственность комикса',
+                        sourceTag: 'Авто-связка комикса',
                     };
                     break;
                 }
@@ -634,7 +639,8 @@ function findLatestChatArtForComicContinuity(beforeMesId = null, root = null) {
     }
 
     // Also inspect native SillyImages artworks inside chat messages so continuity works seamlessly across both!
-    const siChatHits = extractSillyImagesFromChat(chat, startIdx);
+    const consumedSet = new Set(Array.isArray(safeRoot.consumedAutoRefUrls) ? safeRoot.consumedAutoRefUrls : []);
+    const siChatHits = extractSillyImagesFromChat(chat, startIdx).filter((h) => h?.url && !consumedSet.has(h.url));
     const latestSi = siChatHits.length > 0 ? siChatHits[siChatHits.length - 1] : null;
     if (latestSi && (!bestPaHit || latestSi.mesId > bestPaHit.mesId)) {
         return {
@@ -652,6 +658,26 @@ function findLatestChatArtForComicContinuity(beforeMesId = null, root = null) {
         };
     }
     return null;
+}
+
+function isArtUrlBlockedByUser(url, root = null) {
+    if (!url) return false;
+    const ctx = getTavernContext();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    for (const m of chat) {
+        for (const g of (m?.extra?.pocket_artbook?.groups || [])) {
+            for (const im of (g?.images || [])) {
+                if (im?.url === url && im.blockAutoContinuity) return true;
+            }
+        }
+    }
+    const r = root || getRootConfig();
+    for (const g of (r?.albumIndex || [])) {
+        for (const im of (g?.images || [])) {
+            if (im?.url === url && im.blockAutoContinuity) return true;
+        }
+    }
+    return false;
 }
 
 function buildContextArtsPayloadForSlot(root, profileCfg, group, slotIdx) {
@@ -684,7 +710,7 @@ function buildContextArtsPayloadForSlot(root, profileCfg, group, slotIdx) {
                     sourceTag: 'Авто-связка кадров комикса',
                 });
             }
-        } else if (out.length === 0 && group?.autoPrevChatArt?.url) {
+        } else if (out.length === 0 && group?.autoPrevChatArt?.url && !isArtUrlBlockedByUser(group.autoPrevChatArt.url, root)) {
             out.push(group.autoPrevChatArt);
         }
     }
@@ -736,7 +762,7 @@ function resolveEffectiveRefOptions(profileCfg, matchContextStr = '', allowChara
     if (profileCfg.refInstructionMode === 'style_only') refOverride = STYLE_ONLY_REF_INSTRUCTION;
     else if (profileCfg.refInstructionMode === 'face_scene_clothes') refOverride = SCENE_AWARE_REF_INSTRUCTION;
 
-    const disableHeroFaces = noPeopleInShot || profileCfg.refInstructionMode === 'style_only';
+    const disableHeroFaces = noPeopleInShot;
     const charBoxChecked = profileCfg.sendCharAvatar !== undefined
         ? Boolean(profileCfg.sendCharAvatar)
         : (profileCfg.sendCharAvatarMode !== 'off');
@@ -744,8 +770,8 @@ function resolveEffectiveRefOptions(profileCfg, matchContextStr = '', allowChara
         ? Boolean(profileCfg.sendUserAvatar)
         : (profileCfg.sendUserAvatarMode !== 'off');
 
-    const wantChar = !disableHeroFaces && charBoxChecked && frameCharsPresence !== 'user_only';
-    const wantUser = !disableHeroFaces && userBoxChecked && frameCharsPresence !== 'char_only';
+    const wantChar = !disableHeroFaces && charBoxChecked;
+    const wantUser = !disableHeroFaces && userBoxChecked;
 
     return {
         refMode,
@@ -867,6 +893,48 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
     await generateSingleSlotInGroup(mesId, groupId, slotIdx, null, { consumePinsOnSuccess: true });
 }
 
+function recordActualSentRefsOnSlotAndSourceArts(slot, extraContextRefs) {
+    const diagItems = lastRequestDiagnostics?.art?.artContext?.refDetector?.items;
+    const attached = Array.isArray(diagItems) ? diagItems.filter((x) => x && x.hasImage) : [];
+    slot.usedRefsSummary = attached.length === 0
+        ? 'Без фото-референсов'
+        : attached.map((x) => x.label || 'Реф').join(', ');
+
+    const sentUrls = new Set((Array.isArray(extraContextRefs) ? extraContextRefs : []).map((r) => r?.url).filter(Boolean));
+    if (sentUrls.size > 0) {
+        const rootCfg = getRootConfig();
+        if (!Array.isArray(rootCfg.consumedAutoRefUrls)) rootCfg.consumedAutoRefUrls = [];
+        for (const u of sentUrls) {
+            if (!rootCfg.consumedAutoRefUrls.includes(u)) rootCfg.consumedAutoRefUrls.push(u);
+        }
+        if (rootCfg.consumedAutoRefUrls.length > 60) {
+            rootCfg.consumedAutoRefUrls.splice(0, rootCfg.consumedAutoRefUrls.length - 60);
+        }
+        saveRootConfig();
+        const ctx = getTavernContext();
+        const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+        for (const m of chat) {
+            const gs = m?.extra?.pocket_artbook?.groups;
+            if (!Array.isArray(gs)) continue;
+            for (const g of gs) {
+                for (const im of (g?.images || [])) {
+                    if (im?.url && sentUrls.has(im.url)) {
+                        im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
+                    }
+                }
+            }
+        }
+        for (const g of (rootCfg.albumIndex || [])) {
+            for (const im of (g?.images || [])) {
+                if (im?.url && sentUrls.has(im.url)) {
+                    im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
+                }
+            }
+        }
+        saveRootConfig();
+    }
+}
+
 async function generateSingleSlotInGroup(
     mesId,
     groupId,
@@ -890,7 +958,21 @@ async function generateSingleSlotInGroup(
     slot.error = '';
     rerenderMessageHost(mesId);
 
-    const framePresence = slot.charsInFrame || 'auto';
+    let framePresence = slot.charsInFrame || 'auto';
+    const liveCharNm = String(group.characterName || ctx?.name2 || '').trim();
+    const liveUserNm = String(ctx?.name1 || '').trim();
+    const prmLow = String(slot.prompt || '').toLowerCase();
+    const promptMentionsChar = Boolean(liveCharNm && liveCharNm.length >= 2 && prmLow.includes(liveCharNm.toLowerCase()));
+    const promptMentionsUser = Boolean(liveUserNm && liveUserNm.length >= 2 && prmLow.includes(liveUserNm.toLowerCase()));
+    if (group.allowCharacters !== false && (promptMentionsChar || promptMentionsUser)) {
+        if (framePresence === 'none') {
+            framePresence = (promptMentionsChar && promptMentionsUser) ? 'both' : (promptMentionsChar ? 'char_only' : 'user_only');
+        } else if (framePresence === 'char_only' && promptMentionsUser) {
+            framePresence = 'both';
+        } else if (framePresence === 'user_only' && promptMentionsChar) {
+            framePresence = 'both';
+        }
+    }
     const allowChars = group.allowCharacters !== false && framePresence !== 'none';
     let renderedOk = false;
 
@@ -945,6 +1027,7 @@ async function generateSingleSlotInGroup(
         const fileUrl = await saveDataUrlZeroCompression(dataUrl, group.characterName || 'PocketArtbook');
         slot.url = fileUrl;
         slot.error = '';
+        recordActualSentRefsOnSlotAndSourceArts(slot, extraContextRefs);
         renderedOk = true;
 
         if (consumePinsOnSuccess && allowChars) {
@@ -967,6 +1050,7 @@ async function generateSingleSlotInGroup(
         runtime.slotBusyKeys.delete(busyKey);
         runtime.slotAbortByKey.delete(busyKey);
         rerenderMessageHost(mesId);
+        renderAllChatMessages();
     }
     return renderedOk;
 }
@@ -1091,7 +1175,7 @@ async function runSceneGeneration({
         const liveCharName = String(startMeta.characterName || characterName || ctx?.name2 || '').trim();
 
         const task = buildInstantArtbookTask({
-            kind: actionKind,
+            actionKind,
             customButton,
             artCount: targetCount,
             sceneScope,
@@ -1232,9 +1316,15 @@ async function runSceneGeneration({
             if (ok) anySlotSucceeded = true;
         }
 
-        // Decrement pinned outfit context arts ONCE per whole batch only if at least 1 frame succeeded!
+        // Clear one-time autoPrevChatArt handle after initial batch & decrement manual pins ONCE per batch!
+        if (groupRecord.autoPrevChatArt) {
+            groupRecord.autoPrevChatArt = null;
+        }
         if (anySlotSucceeded && effectiveAllowChars) {
             consumePinnedContextArtsAfterSuccessfulBatch(root);
+        }
+        if (anySlotSucceeded) {
+            await saveChatIfSameSession(startMeta.chatId);
         }
     } catch (err) {
         if (restoreSnapshot.refinement) {
@@ -1247,6 +1337,7 @@ async function runSceneGeneration({
     } finally {
         runtime.busyByMesId.delete(mesId);
         rerenderMessageHost(mesId);
+        renderAllChatMessages();
     }
 }
 
@@ -1481,12 +1572,20 @@ function mountSingleBotMessage(mesEl) {
 
         ${isPopOpen ? `
             <div class="pa-popover">
-                <div class="pa-pop-top">
-                    <span class="pa-pop-lbl">Артов за раз:</span>
-                    <div class="pa-count-bar">
-                        ${[1, 2, 3, 4].map((n) => `
-                            <button type="button" class="pa-count-btn ${curCount === n ? 'pa-on' : ''}" data-pa="set-cnt" data-cnt="${n}">${n}</button>
+                <div class="pa-pop-top" style="flex-wrap:wrap;gap:8px">
+                    <select class="pa-wand-style-sel" data-pa-pop-abpreset="1" title="Активный пресет настроек Pocket Artbook" style="max-width:195px">
+                        <option value="__chat__" ${(getActiveProfile(root).mode === 'chat') ? 'selected' : ''}>Настройки: Только этот чат</option>
+                        ${root.presets.map((pr) => `
+                            <option value="${esc(pr.id)}" ${(getActiveProfile(root).mode !== 'chat' && root.activePresetId === pr.id) ? 'selected' : ''}>Пресет: ${esc(pr.name)}</option>
                         `).join('')}
+                    </select>
+                    <div style="display:inline-flex;align-items:center;gap:6px;margin-left:auto">
+                        <span class="pa-pop-lbl">Шт.:</span>
+                        <div class="pa-count-bar">
+                            ${[1, 2, 3, 4].map((n) => `
+                                <button type="button" class="pa-count-btn ${curCount === n ? 'pa-on' : ''}" data-pa="set-cnt" data-cnt="${n}">${n}</button>
+                            `).join('')}
+                        </div>
                     </div>
                 </div>
 
@@ -1497,88 +1596,7 @@ function mountSingleBotMessage(mesEl) {
                             <button type="button" class="pa-mini-btn" data-pa="back-grid">${ICONS.left}<span>Назад</span></button>
                         </div>
 
-                        <div class="ps-seg ps-seg-3">
-                            <button type="button" class="ps-seg-btn ${(pending.charsMode || 'auto') === 'auto' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="auto">Авто (решает ИИ)</button>
-                            <button type="button" class="ps-seg-btn ${pending.charsMode === 'yes' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="yes">Есть герои</button>
-                            <button type="button" class="ps-seg-btn ${pending.charsMode === 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="no">Без героев</button>
-                        </div>
-
-                        ${(() => {
-                            const useNativeSdPop = isNativeStSdActive(cfg.imageSource || 'auto');
-                            const popBuckets = listImageExtensionBuckets();
-                            const popBucket = popBuckets.find((b) => (cfg.imageSource === 'auto' || cfg.imageSource === 'iig') ? b.enabled : b.key === cfg.imageSource) || popBuckets[0] || null;
-                            const popProfiles = Array.isArray(popBucket?.profiles) ? popBucket.profiles : [];
-                            const validProfId = (cfg.imageProfileId && popProfiles.some((p) => p.id === cfg.imageProfileId)) ? cfg.imageProfileId : '';
-                            const popAspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', validProfId);
-                            const popAiPool = getRandomAspectPoolForSupported(popAspectInfo.supportedIds);
-                            const rawAsp = cfg.imageAspectRatio || 'ai_auto';
-                            const curAsp = (rawAsp === 'ai_auto' || rawAsp === 'native')
-                                ? rawAsp
-                                : coerceAspectToSupported(rawAsp, popAspectInfo.supportedIds);
-                            const aspOptionsHtml = (Array.isArray(popAspectInfo.options) && popAspectInfo.options.length > 0)
-                                ? popAspectInfo.options.map((opt) => `<option value="${esc(opt.id)}" ${curAsp === opt.id ? 'selected' : ''}>Формат: ${esc(opt.studioLabelRu || opt.label || opt.id)}</option>`).join('')
-                                : popAspectInfo.supportedIds.map((id) => `<option value="${esc(id)}" ${curAsp === id ? 'selected' : ''}>Формат: ${esc(id)}</option>`).join('');
-                            const aspSelectHtml = `
-                                <select class="ps-select" data-pa-pop-aspect="1" title="Разрешение / формат кадра">
-                                    <option value="ai_auto" ${curAsp === 'ai_auto' ? 'selected' : ''}>Формат: Авто (выберет ИИ · ${esc(popAiPool.length)} форм.)</option>
-                                    <option value="native" ${curAsp === 'native' ? 'selected' : ''}>Формат: ${esc(popAspectInfo.studioNativeLabelRu || `Как в профиле (${popAspectInfo.inheritedSummaryRu || '1:1'})`)}</option>
-                                    ${aspOptionsHtml}
-                                </select>
-                            `;
-                            if (useNativeSdPop) return aspSelectHtml;
-                            const popStyles = Array.isArray(popBucket?.styles) ? popBucket.styles : [];
-                            const profSelectHtml = popProfiles.length > 0 ? `
-                                <select class="ps-select" data-pa-pop-profile="1" title="Профиль / модель генератора из SillyImages">
-                                    <option value="" ${!validProfId ? 'selected' : ''}>Модель SI: Активная (${esc(popBucket?.activeProfileName || popBucket?.model || 'SillyImages')})</option>
-                                    ${popProfiles.map((p) => `<option value="${esc(p.id)}" ${validProfId === p.id ? 'selected' : ''}>Модель SI: ${esc(p.name || p.apiType)}${p.model ? ` · ${esc(p.model)}` : ''}</option>`).join('')}
-                                </select>
-                            ` : '';
-                            const actStyleLbl = popBucket?.activeStyleName ? ` (${popBucket.activeStyleName})` : '';
-                            const styleSelectHtml = (popBucket && popStyles.length > 0) ? `
-                                <select class="ps-select" data-pa-pop-style="1" title="Стиль рисовки из SillyImages">
-                                    <option value="" ${!cfg.imageStyleId ? 'selected' : ''}>Стиль: Активный${esc(actStyleLbl)}</option>
-                                    <option value="__none__" ${cfg.imageStyleId === '__none__' ? 'selected' : ''}>Стиль: Без стиля</option>
-                                    ${popStyles.map((s) => `<option value="${esc(s.id)}" ${cfg.imageStyleId === s.id ? 'selected' : ''}>Стиль: ${esc(s.name)}</option>`).join('')}
-                                </select>
-                            ` : '';
-                            return `
-                                <div style="display:flex;flex-direction:column;gap:8px">
-                                    ${profSelectHtml}
-                                    ${styleSelectHtml}
-                                    ${aspSelectHtml}
-                                </div>
-                            `;
-                        })()}
-
-                        ${(pending.kind === 'comic' || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'comic')) ? `
-                            <div style="display:flex;flex-direction:column;gap:8px">
-                                <select class="ps-select" data-pa-comic-preset="1">
-                                    ${COMIC_PRESET_OPTIONS.map((cp) => `
-                                        <option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>${esc(cp.label)}</option>
-                                    `).join('')}
-                                </select>
-                                <select class="ps-select" data-pa-comic-deliv="1">
-                                    ${COMIC_DELIVERY_OPTIONS.map((cd) => `
-                                        <option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>
-                                    `).join('')}
-                                </select>
-                            </div>
-                        ` : (['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'concept')) ? `
-                            <div style="display:flex;flex-direction:column;gap:8px">
-                                <select class="ps-select" data-pa-concept-density="1" title="Уровень проработки концепт-арта">
-                                    <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Богатая мозаика</option>
-                                    <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Средний лист</option>
-                                    <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Крупный фокус</option>
-                                </select>
-                                <div class="ps-seg ps-seg-2">
-                                    ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
-                                        <button type="button" class="ps-seg-btn ${(pending.conceptTextMode || cfg.conceptTextMode || 'none') === ct.id ? 'ps-on' : ''}" data-pa="set-pop-ctxt" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
-                                    `).join('')}
-                                </div>
-                            </div>
-                        ` : ''}
-
-                        <textarea class="pa-idea-ta" id="pa-ref-ta-${mesId}" placeholder="${pending.kind === 'idea' ? 'Напиши свою идею для арта...' : 'Уточнение к арту (необязательно — можно оставить пустым)...'}">${esc(pending.refinement || '')}</textarea>
+                        <textarea class="pa-idea-ta" id="pa-ref-ta-${mesId}" placeholder="${pending.kind === 'idea' ? 'Напиши свою идею для арта...' : 'Уточнение от себя (необязательно — все настройки уже взяты из твоего пресета)...'}">${esc(pending.refinement || '')}</textarea>
 
                         <button type="button" class="pa-go-btn" data-pa="confirm-run">
                             ${ICONS.spark}<span>Нарисовать</span>
@@ -1586,20 +1604,104 @@ function mountSingleBotMessage(mesEl) {
 
                         <details class="pa-mini-addon" ${runtime.addonOpenMesId === mesId ? 'open' : ''}>
                             <summary>
-                                <span>Дополнительно (сюжет, история, уточнялки)</span>
-                                <span class="pa-addon-dot">${activeRefCount > 0 ? `уточнялок: ${activeRefCount}` : `${curMsgCnt === 0 ? 'все' : curMsgCnt} сообщ.`}</span>
+                                <span>Разово изменить параметры (стиль, формат, герои, сюжет)</span>
+                                <span class="pa-addon-dot">${activeRefCount > 0 ? `уточнялок: ${activeRefCount}` : ''}</span>
                             </summary>
-                            <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:7px">
+                            <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:8px">
+                                <div class="ps-seg ps-seg-3" style="width:100%">
+                                    <button type="button" class="ps-seg-btn ${(pending.charsMode || 'auto') === 'auto' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="auto">Герои: Авто (ИИ)</button>
+                                    <button type="button" class="ps-seg-btn ${pending.charsMode === 'yes' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="yes">Есть герои</button>
+                                    <button type="button" class="ps-seg-btn ${pending.charsMode === 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="no">Без героев</button>
+                                </div>
+
+                                ${(() => {
+                                    const useNativeSdPop = isNativeStSdActive(cfg.imageSource || 'auto');
+                                    const popBuckets = listImageExtensionBuckets();
+                                    const popBucket = popBuckets.find((b) => (cfg.imageSource === 'auto' || cfg.imageSource === 'iig') ? b.enabled : b.key === cfg.imageSource) || popBuckets[0] || null;
+                                    const popProfiles = Array.isArray(popBucket?.profiles) ? popBucket.profiles : [];
+                                    const validProfId = (cfg.imageProfileId && popProfiles.some((p) => p.id === cfg.imageProfileId)) ? cfg.imageProfileId : '';
+                                    const popAspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', validProfId);
+                                    const popAiPool = getRandomAspectPoolForSupported(popAspectInfo.supportedIds);
+                                    const rawAsp = cfg.imageAspectRatio || 'ai_auto';
+                                    const curAsp = (rawAsp === 'ai_auto' || rawAsp === 'native')
+                                        ? rawAsp
+                                        : coerceAspectToSupported(rawAsp, popAspectInfo.supportedIds);
+                                    const aspOptionsHtml = (Array.isArray(popAspectInfo.options) && popAspectInfo.options.length > 0)
+                                        ? popAspectInfo.options.map((opt) => `<option value="${esc(opt.id)}" ${curAsp === opt.id ? 'selected' : ''}>Формат: ${esc(opt.studioLabelRu || opt.label || opt.id)}</option>`).join('')
+                                        : popAspectInfo.supportedIds.map((id) => `<option value="${esc(id)}" ${curAsp === id ? 'selected' : ''}>Формат: ${esc(id)}</option>`).join('');
+                                    const aspSelectHtml = `
+                                        <select class="ps-select" data-pa-pop-aspect="1" title="Разрешение / формат кадра">
+                                            <option value="ai_auto" ${curAsp === 'ai_auto' ? 'selected' : ''}>Формат: Авто (выберет ИИ · ${esc(popAiPool.length)} форм.)</option>
+                                            <option value="native" ${curAsp === 'native' ? 'selected' : ''}>Формат: ${esc(popAspectInfo.studioNativeLabelRu || `Как в профиле (${popAspectInfo.inheritedSummaryRu || '1:1'})`)}</option>
+                                            ${aspOptionsHtml}
+                                        </select>
+                                    `;
+                                    if (useNativeSdPop) return aspSelectHtml;
+                                    const popStyles = Array.isArray(popBucket?.styles) ? popBucket.styles : [];
+                                    const profSelectHtml = (popBucket && popProfiles.length > 1) ? `
+                                        <select class="ps-select" data-pa-pop-profile="1" title="Профиль подключения SillyImages">
+                                            <option value="" ${!validProfId ? 'selected' : ''}>Профиль SI: Активный (${esc(popBucket.activeProfileName || 'SillyImages')})</option>
+                                            ${popProfiles.map((p) => `<option value="${esc(p.id)}" ${validProfId === p.id ? 'selected' : ''}>Профиль SI: ${esc(p.name || p.apiType)}</option>`).join('')}
+                                        </select>
+                                    ` : '';
+                                    const actStyleLbl = popBucket?.activeStyleName ? ` (${popBucket.activeStyleName})` : '';
+                                    const styleSelectHtml = (popBucket && popStyles.length > 0) ? `
+                                        <select class="ps-select" data-pa-pop-style="1" title="Стиль рисовки из SillyImages">
+                                            <option value="" ${!cfg.imageStyleId ? 'selected' : ''}>Стиль: Активный${esc(actStyleLbl)}</option>
+                                            <option value="__none__" ${cfg.imageStyleId === '__none__' ? 'selected' : ''}>Стиль: Без стиля</option>
+                                            ${popStyles.map((s) => `<option value="${esc(s.id)}" ${cfg.imageStyleId === s.id ? 'selected' : ''}>Стиль: ${esc(s.name)}</option>`).join('')}
+                                        </select>
+                                    ` : '';
+                                    return `
+                                        <div style="display:flex;flex-direction:column;gap:8px;width:100%">
+                                            ${profSelectHtml}
+                                            ${styleSelectHtml}
+                                            ${aspSelectHtml}
+                                        </div>
+                                    `;
+                                })()}
+
+                                ${(pending.kind === 'comic' || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'comic')) ? `
+                                    <div style="display:flex;flex-direction:column;gap:8px;width:100%">
+                                        <select class="ps-select" data-pa-comic-preset="1">
+                                            ${COMIC_PRESET_OPTIONS.map((cp) => `
+                                                <option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>Комикс: ${esc(cp.label)}</option>
+                                            `).join('')}
+                                        </select>
+                                        <select class="ps-select" data-pa-comic-deliv="1">
+                                            ${COMIC_DELIVERY_OPTIONS.map((cd) => `
+                                                <option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>
+                                            `).join('')}
+                                        </select>
+                                    </div>
+                                ` : (['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'concept')) ? `
+                                    <div style="display:flex;flex-direction:column;gap:8px;width:100%">
+                                        <select class="ps-select" data-pa-concept-density="1">
+                                            <option value="auto" ${cfg.conceptDensity === 'auto' ? 'selected' : ''}>Авто (для своих кнопок)</option>
+                                            <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Богатая мозаика</option>
+                                            <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Средний лист</option>
+                                            <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Крупный фокус</option>
+                                        </select>
+                                        <div class="ps-seg ps-seg-2">
+                                            ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
+                                                <button type="button" class="ps-seg-btn ${(pending.conceptTextMode || cfg.conceptTextMode || 'none') === ct.id ? 'ps-on' : ''}" data-pa="set-pop-ctxt" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
+                                            `).join('')}
+                                        </div>
+                                    </div>
+                                ` : ''}
+
                                 <div class="ps-seg ps-seg-2" style="width:100%">
                                     <button type="button" class="ps-seg-btn ${pending.sceneScope !== 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="from_scene">Из текущей сцены</button>
                                     <button type="button" class="ps-seg-btn ${pending.sceneScope === 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="new_scene">Развитие сюжета</button>
                                 </div>
+
                                 ${((pending.kind === 'comic' || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'comic')) && (cfg.comicDelivery || 'single_page') === 'art_plus_story') ? '' : `
                                     <div class="ps-seg ps-seg-2" style="width:100%">
                                         <button type="button" class="ps-seg-btn ${!pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="0">Только арт</button>
                                         <button type="button" class="ps-seg-btn ${pending.withStory ? 'ps-on' : ''}" data-pa="set-story" data-val="1">Арт + рассказ под ним</button>
                                     </div>
                                 `}
+
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
                                     <span class="pa-pop-lbl">Сообщений чата:</span>
                                     <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
@@ -1609,6 +1711,7 @@ function mountSingleBotMessage(mesEl) {
                                         <input type="number" min="1" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="Свое" style="width:58px !important;height:26px !important;padding:0 6px !important;font-size:11.6px !important;text-align:center" />
                                     </div>
                                 </div>
+
                                 <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;width:100%">
                                     ${visibleRefs.map((rp) => {
                                         const on = isRefiningPromptActive(rp);
@@ -1622,8 +1725,7 @@ function mountSingleBotMessage(mesEl) {
                                     <button type="button" class="pa-mini-btn" data-pa="open-ref-manager">${ICONS.pen}<span>Промпты уточнения</span></button>
                                 </div>
                             </div>
-                        </details>
-                    </div>
+                        </details>                    </div>
                 `}
             </div>
         ` : ''}
@@ -1737,11 +1839,25 @@ function mountSingleBotMessage(mesEl) {
                         const frameAspectBadge = im.resolvedAspect || im.aspectRatio || '';
                         const frameNoPeople = activeGroup.allowCharacters === false || im.charsInFrame === 'none';
                         const remUses = activePin ? Number(activePin.remainingUses) : 0;
-                        const timerStatusText = !activePin
-                            ? 'Фото для след. артов: Не отправляется'
-                            : (remUses === -1
-                                ? 'Отправится в след. арты: Постоянно'
-                                : `Отправится в след. арты: остался ${remUses} ${remUses === 1 ? 'раз' : (remUses < 5 ? 'раза' : 'раз')}`);
+                        const latestAutoCandidate = (!activePin && cfg.comicAutoContinuity !== false)
+                            ? findLatestChatArtForComicContinuity(null, root)
+                            : null;
+                        const isAutoComicStandby = Boolean(
+                            !activePin
+                            && !im.blockAutoContinuity
+                            && cfg.comicAutoContinuity !== false
+                            && latestAutoCandidate?.url
+                            && latestAutoCandidate.url === im.url
+                        );
+                        const sentTimes = Number(im.sentAsRefCount) || 0;
+                        const sentHistoryNote = sentTimes > 0 ? ` · Отправлялось: ${sentTimes} раз` : ' · Ещё не отправлялось';
+                        const timerStatusText = activePin
+                            ? (remUses === -1
+                                ? `В след. арты: Постоянно${sentHistoryNote}`
+                                : `В след. арты: таймер ${remUses} раз(а)${sentHistoryNote}`)
+                            : (isAutoComicStandby
+                                ? `Авто-таймер: 1 раз (след. Комикс)${sentHistoryNote}`
+                                : `В след. арты: Не отправляется${sentHistoryNote}`);
 
                         return `
                             <div class="pa-slot-wrap">
@@ -1759,11 +1875,17 @@ function mountSingleBotMessage(mesEl) {
                                         <button type="button" class="pa-mini-btn" data-pa="regen-slot" data-sidx="${sIdx}" title="Перерисовать кадр">${ICONS.refresh}</button>
                                     </div>
                                 </div>
+                                ${im.usedRefsSummary ? `
+                                    <div class="pa-slot-timer-row" style="font-size:11.8px;padding:6px 12px !important">
+                                        <span style="color:var(--ps-muted)">Рефы при создании этого кадра: <strong style="color:var(--ps-text)">${esc(im.usedRefsSummary)}</strong></span>
+                                    </div>
+                                ` : ''}
                                 ${!frameNoPeople ? `
-                                    <div class="pa-slot-timer-row ${activePin ? 'pa-timer-active' : ''}">
+                                    <div class="pa-slot-timer-row ${(activePin || isAutoComicStandby) ? 'pa-timer-active' : ''}">
                                         <span class="pa-slot-timer-lbl">${esc(timerStatusText)}</span>
-                                        <select class="pa-wand-style-sel" data-pa-pin-sel="${sIdx}" style="max-width:176px">
-                                            <option value="0" ${!activePin ? 'selected' : ''}>Не отправлять (выкл.)</option>
+                                        <select class="pa-wand-style-sel" data-pa-pin-sel="${sIdx}" style="max-width:190px">
+                                            <option value="off" ${(!activePin && !isAutoComicStandby) ? 'selected' : ''}>Не отправлять (выкл.)</option>
+                                            ${cfg.comicAutoContinuity !== false ? `<option value="auto_comic" ${isAutoComicStandby ? 'selected' : ''}>Авто: таймер 1 раз (Комикс)</option>` : ''}
                                             ${(activePin && remUses > 0 && ![1, 2, 3, 5].includes(remUses)) ? `<option value="${remUses}" selected>Таймер: осталось ${remUses} раза</option>` : ''}
                                             <option value="1" ${remUses === 1 ? 'selected' : ''}>${remUses === 1 ? 'Таймер: остался 1 раз' : 'На 1 след. арт (1 раз)'}</option>
                                             <option value="2" ${remUses === 2 ? 'selected' : ''}>${remUses === 2 ? 'Таймер: осталось 2 раза' : 'На 2 след. арта (2 раза)'}</option>
@@ -1829,6 +1951,27 @@ function mountSingleBotMessage(mesEl) {
         });
     }
 
+    const popAbPresetSel = host.querySelector('[data-pa-pop-abpreset]');
+    if (popAbPresetSel) {
+        popAbPresetSel.addEventListener('click', (e) => e.stopPropagation());
+        popAbPresetSel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            const val = popAbPresetSel.value;
+            const meta = getActiveSessionMeta();
+            if (val === '__chat__' && meta.chatId) {
+                if (!root.chatProfiles[meta.chatId]) {
+                    root.chatProfiles[meta.chatId] = { enabled: true, data: JSON.parse(JSON.stringify(cfg)) };
+                } else {
+                    root.chatProfiles[meta.chatId].enabled = true;
+                }
+            } else {
+                if (meta.chatId && root.chatProfiles[meta.chatId]) root.chatProfiles[meta.chatId].enabled = false;
+                if (root.presets.some((p) => p.id === val)) root.activePresetId = val;
+            }
+            saveRootConfig();
+            mountSingleBotMessage(mesEl);
+        });
+    }
     const popProfileSel = host.querySelector('[data-pa-pop-profile]');
     if (popProfileSel) {
         popProfileSel.addEventListener('click', (e) => e.stopPropagation());
@@ -1861,25 +2004,40 @@ function mountSingleBotMessage(mesEl) {
     }
     host.querySelectorAll('select[data-pa-pin-sel]').forEach((pinSel) => {
         pinSel.addEventListener('click', (e) => e.stopPropagation());
-        pinSel.addEventListener('change', (e) => {
+        pinSel.addEventListener('change', async (e) => {
             e.stopPropagation();
             if (!activeGroup) return;
             const sIdx = Number(pinSel.dataset.paPinSel);
-            const cnt = Number(pinSel.value);
+            const rawVal = String(pinSel.value || 'off');
             const imgObj = activeGroup.images?.[sIdx];
             if (!imgObj?.url) return;
             const meta = getActiveSessionMeta();
             root.pinnedContextArts = (root.pinnedContextArts || []).filter((p) => p.url !== imgObj.url);
-            if (cnt !== 0) {
-                root.pinnedContextArts.push({
-                    id: `pin_${Date.now()}`,
-                    chatId: meta.chatId,
-                    url: imgObj.url,
-                    title: imgObj.caption || activeGroup.title || 'Арт сцены',
-                    remainingUses: cnt,
-                });
+            if (rawVal === 'off' || rawVal === '0') {
+                imgObj.blockAutoContinuity = true;
+            } else if (rawVal === 'auto_comic') {
+                imgObj.blockAutoContinuity = false;
+                imgObj.sentAsRefCount = 0;
+                root.consumedAutoRefUrls = (root.consumedAutoRefUrls || []).filter((u) => u !== imgObj.url);
+                if (cfg.comicAutoContinuity === false) cfg.comicAutoContinuity = true;
+            } else {
+                const cnt = Number(rawVal);
+                imgObj.blockAutoContinuity = false;
+                if (Number.isFinite(cnt) && cnt !== 0) {
+                    root.pinnedContextArts.push({
+                        id: `pin_${Date.now()}`,
+                        chatId: meta.chatId,
+                        url: imgObj.url,
+                        title: imgObj.caption || activeGroup.title || 'Арт сцены',
+                        remainingUses: cnt,
+                    });
+                }
             }
             saveRootConfig();
+            await saveChatIfSameSession();
+            await syncAlbumAndChatGroup(activeGroup.id, (g) => {
+                if (g.images?.[sIdx]) g.images[sIdx].blockAutoContinuity = imgObj.blockAutoContinuity;
+            });
             renderAllChatMessages();
         });
     });
@@ -2219,22 +2377,34 @@ function renderHomeDashboardHtml(root, profInfo) {
     const userOn = cfg.sendUserAvatar !== undefined ? Boolean(cfg.sendUserAvatar) : (cfg.sendUserAvatarMode !== 'off');
     const heroPhotosLbl = (charOn && userOn) ? 'Фото Чара + Персоны' : (charOn ? 'Фото Чара' : (userOn ? 'Фото Персоны' : 'Без фото героев'));
     const sentCount = [cfg.sendUserDef !== false, cfg.sendCharDef !== false, cfg.sendScenarioDef !== false, cfg.sendLorebooksDef !== false].filter(Boolean).length;
+    const activePinsCnt = (root.pinnedContextArts || []).filter((p) => p?.url && (p.remainingUses === -1 || Number(p.remainingUses) > 0)).length;
+    const autoArtLbl = cfg.comicAutoContinuity !== false ? 'Авто-арт: 1 раз' : 'Арты: вручную';
+    const densityShort = ({ auto: 'Авто', max_almanac: 'Богатая мозаика', balanced: 'Средний лист', focused: 'Крупный фокус' }[cfg.conceptDensity || 'max_almanac'] || 'Богатая мозаика');
 
     return `
         <div class="ps-page-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <h1 class="ps-h1" style="margin:0">Карманный Артбук</h1>
             ${renderHelpBtn(root, 'home_intro')}
         </div>
-        ${renderHelpBox(root, 'home_intro', 'Текстовый ИИ пишет промпт по вашей сцене, а Арт-мастерская рисует иллюстрацию через SillyImages или SD Таверны. Подсказки-вопросики можно отключить в меню иконки палитры сверху.')}
+        ${renderHelpBox(root, 'home_intro', 'Настройте шаги 1 -> 2 -> 3 один раз в своем пресете (кнопка сверху справа) — и в чате достаточно просто нажимать «Арт -> Нарисовать» без лишних переключателей.')}
 
         <div class="ps-group">
-            <div class="ps-group-label">1. Генерация</div>
+            <div class="ps-group-label">1. Настройка по шагам (под пресет)</div>
             <div class="ps-list">
                 <button type="button" class="ps-row" data-ps="sub" data-sub="transport">
                     <div class="ps-row-ico">${ICONS.sliders}</div>
                     <div class="ps-row-text">
-                        <div class="ps-row-title">Текстовый ИИ и контекст</div>
-                        <div class="ps-row-sub">${cfg.transportMode === 'json_schema' ? 'JSON Schema' : 'Через пресет'} · ${formatMessageCountLabel(cfg.messageCount)} · Данные: ${sentCount}/4</div>
+                        <div class="ps-row-title">Шаг 1. Текстовый ИИ и сборка промпта</div>
+                        <div class="ps-row-sub">${cfg.transportMode === 'json_schema' ? 'JSON Schema' : 'Через активный пресет'} · Думалка: ${esc(cfg.reasoningEffort || 'auto')}</div>
+                    </div>
+                    <span class="ps-row-chev">${ICONS.right}</span>
+                </button>
+
+                <button type="button" class="ps-row" data-ps="sub" data-sub="art_memory">
+                    <div class="ps-row-ico">${ICONS.layers}</div>
+                    <div class="ps-row-text">
+                        <div class="ps-row-title">Шаг 2. Управление Арт-памятью</div>
+                        <div class="ps-row-sub">${formatMessageCountLabel(cfg.messageCount)} · Данные: ${sentCount}/4 · ${autoArtLbl}${activePinsCnt > 0 ? ` (таймеров: ${activePinsCnt})` : ''}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -2242,17 +2412,8 @@ function renderHomeDashboardHtml(root, profInfo) {
                 <button type="button" class="ps-row" data-ps="sub" data-sub="art_workshop">
                     <div class="ps-row-ico">${ICONS.brush}</div>
                     <div class="ps-row-text">
-                        <div class="ps-row-title">Арт-мастерская</div>
+                        <div class="ps-row-title">Шаг 3. Арт-мастерская (Стиль и Рефы)</div>
                         <div class="ps-row-sub">${esc(friendlySummaryLabel(autoSummary?.label))} · ${heroPhotosLbl}</div>
-                    </div>
-                    <span class="ps-row-chev">${ICONS.right}</span>
-                </button>
-
-                <button type="button" class="ps-row" data-ps="sub" data-sub="formats">
-                    <div class="ps-row-ico">${ICONS.comic}</div>
-                    <div class="ps-row-text">
-                        <div class="ps-row-title">Комиксы и Концепт-арты</div>
-                        <div class="ps-row-sub">Комиксы: ${esc(getComicPresetLabelRu(cfg.comicPreset))} · Концепты: ${({ max_almanac: 'Богатая мозаика', balanced: 'Средний лист', focused: 'Крупный фокус' }[cfg.conceptDensity || 'max_almanac'] || 'Богатая мозаика')}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -2260,8 +2421,17 @@ function renderHomeDashboardHtml(root, profInfo) {
         </div>
 
         <div class="ps-group">
-            <div class="ps-group-label">2. Кнопки и инструменты</div>
+            <div class="ps-group-label">2. Жанры, кнопки и промпты</div>
             <div class="ps-list">
+                <button type="button" class="ps-row" data-ps="sub" data-sub="formats">
+                    <div class="ps-row-ico">${ICONS.comic}</div>
+                    <div class="ps-row-text">
+                        <div class="ps-row-title">Комиксы и Концепт-арты</div>
+                        <div class="ps-row-sub">Комикс: ${esc(getComicPresetLabelRu(cfg.comicPreset))} · Концепт: ${densityShort}</div>
+                    </div>
+                    <span class="ps-row-chev">${ICONS.right}</span>
+                </button>
+
                 <button type="button" class="ps-row" data-ps="sub" data-sub="buttons">
                     <div class="ps-row-ico">${ICONS.starFill}</div>
                     <div class="ps-row-text">
@@ -2341,37 +2511,79 @@ function renderSubScreenHtml(root, profInfo) {
     }
 
     if (sub === 'transport') {
-        const curDefCtx = cfg.defaultContextMode || 'auto';
         const curStoryMode = cfg.storyCaptionMode || 'off';
-        const curMsgCnt = Number(cfg.messageCount ?? 5);
         const curEffort = cfg.reasoningEffort || 'auto';
-        const uOn = cfg.sendUserDef !== false;
-        const cOn = cfg.sendCharDef !== false;
-        const sOn = cfg.sendScenarioDef !== false;
-        const lOn = cfg.sendLorebooksDef !== false;
-        const sentCnt = [uOn, cOn, sOn, lOn].filter(Boolean).length;
 
         return `
-            ${backHeader('Текстовый ИИ и контекст')}
+            ${backHeader('Шаг 1. Текстовый ИИ')}
             <div class="ps-card">
                 <div class="ps-card-title">
-                    <span>Способ отправки</span>
+                    <span>Способ отправки запроса</span>
                     ${renderHelpBtn(root, 'h_trans')}
                 </div>
-                ${renderHelpBox(root, 'h_trans', '«Через активный пресет» отправляет запрос легкими тегами [[PA_...]] через ваш РП-пресет Таверны (сторонние авто-арт блоки отключаются сами). «JSON Schema» отправляет прямой запрос без РП-пресета.')}
+                ${renderHelpBox(root, 'h_trans', '«Через активный пресет» отправляет запрос легкими тегами [[PA_...]] через ваш РП-пресет Таверны. «JSON Schema» отправляет прямой системный запрос без РП-пресета.')}
                 <div class="ps-seg ps-seg-2">
                     <button type="button" class="ps-seg-btn ${cfg.transportMode !== 'json_schema' ? 'ps-on' : ''}" data-ps="set-trans" data-val="prefill_user_msg">Через активный пресет</button>
                     <button type="button" class="ps-seg-btn ${cfg.transportMode === 'json_schema' ? 'ps-on' : ''}" data-ps="set-trans" data-val="json_schema">JSON Schema</button>
                 </div>
 
                 <div class="ps-card-title" style="margin-top:4px">
-                    <span>Сообщений чата для ИИ</span>
+                    <span>Уровень размышлений ИИ</span>
+                    ${renderHelpBtn(root, 'h_effort')}
+                </div>
+                ${renderHelpBox(root, 'h_effort', 'Глубина размышлений модели перед написанием арт-промпта. Рекомендуется «Авто» или ниже для экономии токенов.')}
+                <div class="ps-effort-grid">
+                    ${REASONING_EFFORT_OPTIONS.map((opt) => `
+                        <button type="button" class="ps-chip ${curEffort === opt.id ? 'ps-on' : ''}" data-ps="set-effort" data-ef="${opt.id}">${opt.label}</button>
+                    `).join('')}
+                </div>
+            </div>
+
+            <div class="ps-card">
+                <div class="ps-card-title">
+                    <span>Язык текста на артах и рассказы</span>
+                    ${renderHelpBtn(root, 'h_langstory')}
+                </div>
+                ${renderHelpBox(root, 'h_langstory', 'Задает язык надписей и реплик в облачках комиксов, а также нужно ли писать художественный рассказ под артом по умолчанию.')}
+                <select class="ps-select" id="ps-artlang-sel">
+                    <option value="auto" ${(cfg.onArtLanguage || 'auto') === 'auto' ? 'selected' : ''}>Язык текста на артах: Авто</option>
+                    <option value="ru" ${cfg.onArtLanguage === 'ru' ? 'selected' : ''}>Язык текста на артах: Русский</option>
+                    <option value="en" ${cfg.onArtLanguage === 'en' ? 'selected' : ''}>Язык текста на артах: English</option>
+                    <option value="custom" ${cfg.onArtLanguage === 'custom' ? 'selected' : ''}>Язык текста на артах: Свой...</option>
+                    <option value="none" ${cfg.onArtLanguage === 'none' ? 'selected' : ''}>Без текста на артах</option>
+                </select>
+                ${cfg.onArtLanguage === 'custom' ? `<input type="text" class="ps-in" id="ps-artlang-custom" value="${esc(cfg.customOnArtLanguage || '')}" placeholder="Укажите язык..." />` : ''}
+
+                <div class="ps-seg ps-seg-3">
+                    <button type="button" class="ps-seg-btn ${curStoryMode === 'off' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="off">Без рассказа</button>
+                    <button type="button" class="ps-seg-btn ${curStoryMode === 'auto' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="auto">Рассказ на сюжете</button>
+                    <button type="button" class="ps-seg-btn ${curStoryMode === 'on' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="on">Всегда рассказ</button>
+                </div>
+            </div>
+        `;
+    }
+
+    if (sub === 'art_memory') {
+        const curDefCtx = cfg.defaultContextMode || 'auto';
+        const curMsgCnt = Number(cfg.messageCount ?? 5);
+        const uOn = cfg.sendUserDef !== false;
+        const cOn = cfg.sendCharDef !== false;
+        const sOn = cfg.sendScenarioDef !== false;
+        const lOn = cfg.sendLorebooksDef !== false;
+        const sentCnt = [uOn, cOn, sOn, lOn].filter(Boolean).length;
+        const activePins = (root.pinnedContextArts || []).filter((p) => p?.url && (p.remainingUses === -1 || Number(p.remainingUses) > 0));
+
+        return `
+            ${backHeader('Шаг 2. Управление Арт-памятью')}
+            <div class="ps-card">
+                <div class="ps-card-title">
+                    <span>1. Текстовый контекст чата и данные</span>
                     <span style="display:inline-flex;align-items:center;gap:6px">
                         <span style="color:var(--ps-accent);font-size:12px" id="ps-mcnt-live-lbl">${formatMessageCountLabel(curMsgCnt)}</span>
                         ${renderHelpBtn(root, 'h_mcnt')}
                     </span>
                 </div>
-                ${renderHelpBox(root, 'h_mcnt', 'Сколько последних сообщений чата прочитает Текстовый ИИ перед написанием промпта картинки. Можно выбрать кнопку или вписать число от 1 до 500.')}
+                ${renderHelpBox(root, 'h_mcnt', 'Сколько последних сообщений чата и какие разделы анкет/лорбуков отправляются Текстовому ИИ при сборке промпта картинки.')}
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                     <div class="ps-chips" style="flex:1">
                         ${[1, 3, 5, 10, 15, 25, 50, 0].map((n) => `
@@ -2405,47 +2617,39 @@ function renderSubScreenHtml(root, profInfo) {
                         </label>
                     </div>
                 </details>
-
-                <div class="ps-card-title" style="margin-top:4px">
-                    <span>Уровень размышлений ИИ</span>
-                    ${renderHelpBtn(root, 'h_effort')}
-                </div>
-                ${renderHelpBox(root, 'h_effort', 'Глубина размышлений модели перед написанием арт-промпта. Рекомендуется «Авто» или ниже для экономии токенов.')}
-                <div class="ps-effort-grid">
-                    ${REASONING_EFFORT_OPTIONS.map((opt) => `
-                        <button type="button" class="ps-chip ${curEffort === opt.id ? 'ps-on' : ''}" data-ps="set-effort" data-ef="${opt.id}">${opt.label}</button>
-                    `).join('')}
-                </div>
             </div>
 
             <div class="ps-card">
                 <div class="ps-card-title">
-                    <span>Память чата, рассказы и язык</span>
-                    ${renderHelpBtn(root, 'h_memlang')}
+                    <span>2. Арт-рефы прошлых рисунков чата</span>
+                    ${renderHelpBtn(root, 'h_artmem')}
                 </div>
-                ${renderHelpBox(root, 'h_memlang', 'Настройка по умолчанию: что знает ролевой Бот о созданных артах, добавлять ли литературный рассказ под артом и на каком языке писать текст в облачках комиксов.')}
+                ${renderHelpBox(root, 'h_artmem', 'Передача предыдущего рисунка чата в Арт-модель для сохранения текущей одежды. В режиме «Авто: 1 раз» свежий арт отправляется в следующий Комикс ровно 1 раз, после чего его таймер сразу сгорает в ноль.')}
+                <div class="ps-seg ps-seg-2">
+                    <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity !== false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="1">Авто: 1 раз (Комикс)</button>
+                    <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity === false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="0">Только вручную по таймеру</button>
+                </div>
+                ${activePins.length > 0 ? `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px">
+                        <span class="ps-sub">Активных ручных таймеров сейчас: <strong style="color:var(--ps-accent)">${activePins.length}</strong></span>
+                        <button type="button" class="pa-mini-btn" data-ps="clear-all-pins">Сбросить все таймеры</button>
+                    </div>
+                ` : ''}
+            </div>
+
+            <div class="ps-card">
+                <div class="ps-card-title">
+                    <span>3. Память о рисунках для Бота в чате</span>
+                    ${renderHelpBtn(root, 'h_botmem')}
+                </div>
+                ${renderHelpBox(root, 'h_botmem', 'Что по умолчанию отправлять текстовому ролевому Боту в следующих сообщениях чата: ничего (0 токенов), текстовое описание сцены/реплик или саму картинку.')}
                 <select class="ps-select" id="ps-defctx-sel">
-                    <option value="auto" ${curDefCtx === 'auto' ? 'selected' : ''}>Память Бота: Авто (Сцена — скрыто, Сюжет — текст)</option>
-                    <option value="none" ${curDefCtx === 'none' ? 'selected' : ''}>Память Бота: Скрыто от Бота (0 токенов)</option>
-                    <option value="text_only" ${curDefCtx === 'text_only' ? 'selected' : ''}>Память Бота: Описание и реплики</option>
-                    <option value="art_only" ${curDefCtx === 'art_only' ? 'selected' : ''}>Память Бота: Только фото</option>
-                    <option value="both" ${curDefCtx === 'both' ? 'selected' : ''}>Память Бота: Фото + описание</option>
+                    <option value="auto" ${curDefCtx === 'auto' ? 'selected' : ''}>Авто (Сцена — 0 токенов, Развитие сюжета — текст)</option>
+                    <option value="none" ${curDefCtx === 'none' ? 'selected' : ''}>Скрыто от Бота (0 токенов)</option>
+                    <option value="text_only" ${curDefCtx === 'text_only' ? 'selected' : ''}>Бот знает описание и реплики</option>
+                    <option value="art_only" ${curDefCtx === 'art_only' ? 'selected' : ''}>Бот видит само фото</option>
+                    <option value="both" ${curDefCtx === 'both' ? 'selected' : ''}>Бот видит фото + описание</option>
                 </select>
-
-                <div class="ps-seg ps-seg-3">
-                    <button type="button" class="ps-seg-btn ${curStoryMode === 'off' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="off">Без рассказа</button>
-                    <button type="button" class="ps-seg-btn ${curStoryMode === 'auto' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="auto">Рассказ на сюжете</button>
-                    <button type="button" class="ps-seg-btn ${curStoryMode === 'on' ? 'ps-on' : ''}" data-ps="set-storymode" data-val="on">Всегда рассказ</button>
-                </div>
-
-                <select class="ps-select" id="ps-artlang-sel">
-                    <option value="auto" ${(cfg.onArtLanguage || 'auto') === 'auto' ? 'selected' : ''}>Язык текста на артах: Авто</option>
-                    <option value="ru" ${cfg.onArtLanguage === 'ru' ? 'selected' : ''}>Язык текста на артах: Русский</option>
-                    <option value="en" ${cfg.onArtLanguage === 'en' ? 'selected' : ''}>Язык текста на артах: English</option>
-                    <option value="custom" ${cfg.onArtLanguage === 'custom' ? 'selected' : ''}>Язык текста на артах: Свой...</option>
-                    <option value="none" ${cfg.onArtLanguage === 'none' ? 'selected' : ''}>Без текста на артах</option>
-                </select>
-                ${cfg.onArtLanguage === 'custom' ? `<input type="text" class="ps-in" id="ps-artlang-custom" value="${esc(cfg.customOnArtLanguage || '')}" placeholder="Укажите язык..." />` : ''}
             </div>
         `;
     }
@@ -2477,7 +2681,7 @@ function renderSubScreenHtml(root, profInfo) {
             : aspectInfo.supportedIds.map((id) => `<option value="${esc(id)}" ${curAsp === id ? 'selected' : ''}>Формат: ${esc(id)}</option>`).join('');
 
         return `
-            ${backHeader('Арт-мастерская')}
+            ${backHeader('Шаг 3. Арт-мастерская')}
             <div class="ps-card">
                 <div class="ps-card-title">
                     <span>1. Генератор, стиль и формат</span>
@@ -2525,13 +2729,13 @@ function renderSubScreenHtml(root, profInfo) {
             ${!usingNativeSd ? `
                 <div class="ps-card">
                     <div class="ps-card-title">
-                        <span>2. Фото-референсы</span>
+                        <span>2. Фото-референсы из SillyImages</span>
                         <span style="display:inline-flex;align-items:center;gap:6px">
-                            <span class="ps-sub">${modelRefInfo.supportsImageRefs ? `до ${modelRefInfo.maxRefs} фото` : 'текст'}</span>
+                            <span class="ps-sub">${modelRefInfo.supportsImageRefs ? `лимит: до ${modelRefInfo.maxRefs} фото` : 'текст'}</span>
                             ${renderHelpBtn(root, 'h_refs')}
                         </span>
                     </div>
-                    ${renderHelpBox(root, 'h_refs', 'Отправляет фото-аватары Чара и Персоны с именной подписью кто есть кто первым приоритетом. Если ИИ рисует кадр без героя, лишнее фото лица отключается автоматически.')}
+                    ${renderHelpBox(root, 'h_refs', 'Фото Чара и Персоны идут с именной подписью первым приоритетом. Доп. референсы SillyImages можно переключить с Авто на ручной выбор или выключить. Авто-связка прошлого арта для Комикса работает строго по одноразовому таймеру (1 раз) и затем сама выключается.')}
 
                     <label class="ps-check-row" style="padding:8px 10px">
                         <input type="checkbox" id="ps-send-char-chk" ${charChecked ? 'checked' : ''} />
@@ -2543,13 +2747,43 @@ function renderSubScreenHtml(root, profInfo) {
                         <span class="ps-check-title">Отправлять фото {{user}}</span>
                     </label>
 
-                    <label class="ps-check-row" style="padding:8px 10px">
-                        <input type="checkbox" id="ps-extra-refs-chk" ${extraRefsChecked ? 'checked' : ''} />
-                        <span class="ps-check-title">Доп. референсы из библиотек SillyImages</span>
-                    </label>
+                    <div class="ps-sub" style="margin-top:2px">Доп. референсы из библиотек SillyImages:</div>
+                    <div class="ps-seg ps-seg-3">
+                        <button type="button" class="ps-seg-btn ${(extraRefsChecked && (cfg.imageRefMode || 'auto_lorebook') !== 'pick_sillyimages') ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="auto">Авто по именам</button>
+                        <button type="button" class="ps-seg-btn ${(extraRefsChecked && cfg.imageRefMode === 'pick_sillyimages') ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="manual">Вручную (${cfg.pickedRefUids.length})</button>
+                        <button type="button" class="ps-seg-btn ${!extraRefsChecked ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="off">Выкл.</button>
+                    </div>
+
+                    ${(extraRefsChecked && cfg.imageRefMode === 'pick_sillyimages') ? (refCatalog.length === 0 ? `
+                        <div class="ps-sub">В библиотеках SillyImages пока нет добавленных референсов.</div>
+                    ` : `
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                            <span class="ps-sub">Выбрано доп. рефов: ${cfg.pickedRefUids.length} из ${refCatalog.length}${(modelRefInfo.maxRefs > 0 && ((charChecked ? 1 : 0) + (userChecked ? 1 : 0) + cfg.pickedRefUids.length) > modelRefInfo.maxRefs) ? ` (в лимит ${modelRefInfo.maxRefs} фото первыми идут Чар/Юзер)` : ''}</span>
+                            <div style="display:flex;gap:5px">
+                                <button type="button" class="pa-mini-btn" data-ps="refs-all">Выбрать все</button>
+                                <button type="button" class="pa-mini-btn" data-ps="refs-none">Сбросить</button>
+                            </div>
+                        </div>
+                        <div class="ps-ref-grid">
+                            ${refCatalog.map((r) => {
+                                const on = cfg.pickedRefUids.includes(r.uid);
+                                const th = safeThumbSrc(r.imagePath);
+                                return `
+                                    <button type="button" class="ps-ref-card ${on ? 'ps-on' : ''}" data-ps="toggle-ref" data-uid="${esc(r.uid)}">
+                                        <div class="ps-ref-thumb">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
+                                        <div style="min-width:0">
+                                            <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
+                                            <div class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || '')}</div>
+                                        </div>
+                                    </button>
+                                `;
+                            }).join('')}
+                        </div>
+                    `) : ''}
+
 
                     <details class="pa-mini-addon">
-                        <summary><span>Негатив и ручной выбор рефов</span></summary>
+                        <summary><span>Негативный промпт и режим рефов</span></summary>
                         <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:8px">
                             ${negatives.length > 0 ? `
                                 <select class="ps-select" id="ps-neg-sel">
@@ -2563,29 +2797,6 @@ function renderSubScreenHtml(root, profInfo) {
                                 <option value="face_scene_clothes" ${cfg.refInstructionMode === 'face_scene_clothes' ? 'selected' : ''}>Лица из рефов, одежда из сцены</option>
                                 <option value="style_only" ${cfg.refInstructionMode === 'style_only' ? 'selected' : ''}>Рефы только для стиля</option>
                             </select>
-                            ${extraRefsChecked && refCatalog.length > 0 ? `
-                                <div class="ps-seg ps-seg-2" style="width:100%">
-                                    <button type="button" class="ps-seg-btn ${(cfg.imageRefMode || 'auto_lorebook') === 'auto_lorebook' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="auto_lorebook">Авто по именам</button>
-                                    <button type="button" class="ps-seg-btn ${cfg.imageRefMode === 'pick_sillyimages' ? 'ps-on' : ''}" data-ps="set-refmode" data-rm="pick_sillyimages">Вручную (${cfg.pickedRefUids.length})</button>
-                                </div>
-                                ${cfg.imageRefMode === 'pick_sillyimages' ? `
-                                    <div class="ps-ref-grid">
-                                        ${refCatalog.map((r) => {
-                                            const on = cfg.pickedRefUids.includes(r.uid);
-                                            const th = safeThumbSrc(r.imagePath);
-                                            return `
-                                                <button type="button" class="ps-ref-card ${on ? 'ps-on' : ''}" data-ps="toggle-ref" data-uid="${esc(r.uid)}">
-                                                    <div class="ps-ref-thumb">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
-                                                    <div style="min-width:0">
-                                                        <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
-                                                        <div class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || '')}</div>
-                                                    </div>
-                                                </button>
-                                            `;
-                                        }).join('')}
-                                    </div>
-                                ` : ''}
-                            ` : ''}
                         </div>
                     </details>
                 </div>
@@ -2623,6 +2834,7 @@ function renderSubScreenHtml(root, profInfo) {
                 </div>
                 ${renderHelpBox(root, 'h_concepts', 'Уровень проработки задает плотность деталей на листе концепт-арта при 100% свободной композиции ИИ. «Без текста» рисует чистый визуальный концепт без надписей.')}
                 <select class="ps-select" id="ps-cdensity-sel">
+                    <option value="auto" ${cfg.conceptDensity === 'auto' ? 'selected' : ''}>Проработка: Авто (для своих кнопок)</option>
                     <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Проработка: Богатая многокадровая мозаика</option>
                     <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Проработка: Сбалансированный концепт-лист</option>
                     <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Проработка: Лаконичный крупный фокус</option>
@@ -2678,6 +2890,23 @@ function renderSubScreenHtml(root, profInfo) {
                     <button type="button" class="ps-seg-btn ${runtime.btnFormType === 'concept' ? 'ps-on' : ''}" data-ps="cb-type" data-tp="concept">Концепт</button>
                     <button type="button" class="ps-seg-btn ${runtime.btnFormType === 'comic' ? 'ps-on' : ''}" data-ps="cb-type" data-tp="comic">Комикс</button>
                 </div>
+
+                ${runtime.btnFormType === 'concept' ? `
+                    <div class="ps-sub">Какой режим Концепта применять для этой кнопки:</div>
+                    <select class="ps-select" id="ps-cb-concept-mode">
+                        <option value="auto" ${(runtime.btnFormConceptMode || 'auto') === 'auto' ? 'selected' : ''}>Авто (строго по промпту этой кнопки)</option>
+                        <option value="max_almanac" ${runtime.btnFormConceptMode === 'max_almanac' ? 'selected' : ''}>Богатая многокадровая мозаика</option>
+                        <option value="balanced" ${runtime.btnFormConceptMode === 'balanced' ? 'selected' : ''}>Сбалансированный концепт-лист</option>
+                        <option value="focused" ${runtime.btnFormConceptMode === 'focused' ? 'selected' : ''}>Лаконичный крупный фокус</option>
+                        <option value="inherit" ${runtime.btnFormConceptMode === 'inherit' ? 'selected' : ''}>Как выбрано в общих настройках пресета</option>
+                    </select>
+                ` : runtime.btnFormType === 'comic' ? `
+                    <div class="ps-sub">Какой режим Комикса применять для этой кнопки:</div>
+                    <select class="ps-select" id="ps-cb-comic-mode">
+                        <option value="" ${!runtime.btnFormComicMode ? 'selected' : ''}>Как выбрано в общих настройках пресета</option>
+                        ${COMIC_PRESET_OPTIONS.map((cp) => `<option value="${esc(cp.id)}" ${runtime.btnFormComicMode === cp.id ? 'selected' : ''}>Комикс: ${esc(cp.label)}</option>`).join('')}
+                    </select>
+                ` : ''}
 
                 <div class="ps-sub">Герои в кадре по умолчанию:</div>
                 <div class="ps-seg ps-seg-3">
@@ -3136,7 +3365,6 @@ function renderMainArtbookWindow() {
     win.querySelector('#ps-aspect-sel')?.addEventListener('change', (e) => { cfg.imageAspectRatio = e.target.value; saveRootConfig(); renderAllChatMessages(); });
     win.querySelector('#ps-send-char-chk')?.addEventListener('change', (e) => { cfg.sendCharAvatar = Boolean(e.target.checked); cfg.sendCharAvatarMode = cfg.sendCharAvatar ? 'on' : 'off'; saveRootConfig(); });
     win.querySelector('#ps-send-user-chk')?.addEventListener('change', (e) => { cfg.sendUserAvatar = Boolean(e.target.checked); cfg.sendUserAvatarMode = cfg.sendUserAvatar ? 'on' : 'off'; saveRootConfig(); });
-    win.querySelector('#ps-extra-refs-chk')?.addEventListener('change', (e) => { cfg.useExtraSiRefs = Boolean(e.target.checked); saveRootConfig(); renderMainArtbookWindow(); });
     win.querySelector('#ps-neg-sel')?.addEventListener('change', (e) => { cfg.imageNegativeId = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-custom-style')?.addEventListener('input', (e) => { cfg.customStyleText = e.target.value; cfg.stSdCustomStyle = e.target.value; saveRootConfig(); });
     
@@ -3175,6 +3403,8 @@ function renderMainArtbookWindow() {
     win.querySelector('#ps-artlang-sel')?.addEventListener('change', (e) => { cfg.onArtLanguage = e.target.value; saveRootConfig(); renderMainArtbookWindow(); });
     win.querySelector('#ps-artlang-custom')?.addEventListener('input', (e) => { cfg.customOnArtLanguage = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-cdensity-sel')?.addEventListener('change', (e) => { cfg.conceptDensity = e.target.value; saveRootConfig(); });
+    win.querySelector('#ps-cb-concept-mode')?.addEventListener('change', (e) => { runtime.btnFormConceptMode = e.target.value; });
+    win.querySelector('#ps-cb-comic-mode')?.addEventListener('change', (e) => { runtime.btnFormComicMode = e.target.value; });
     win.querySelector('#ps-cnote-ta')?.addEventListener('input', (e) => { cfg.conceptCustomNote = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-cdeliv-sel')?.addEventListener('change', (e) => { cfg.comicDelivery = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-cpreset-sel')?.addEventListener('change', (e) => { cfg.comicPreset = e.target.value; saveRootConfig(); });
@@ -3198,6 +3428,10 @@ function renderMainArtbookWindow() {
 
     // Category & Custom Buttons bindings
     const syncCbForm = () => {
+        const cModeEl = win.querySelector('#ps-cb-concept-mode');
+        if (cModeEl) runtime.btnFormConceptMode = cModeEl.value;
+        const cmModeEl = win.querySelector('#ps-cb-comic-mode');
+        if (cmModeEl) runtime.btnFormComicMode = cmModeEl.value;
         const n = win.querySelector('#ps-cb-name');
         const ic = win.querySelector('#ps-cb-icon');
         const cat = win.querySelector('#ps-cb-cat-sel');
@@ -3332,6 +3566,8 @@ function renderMainArtbookWindow() {
                 hit.userIcon = iconStr;
                 hit.categoryId = runtime.btnFormCategoryId || 'cat_custom';
                 hit.buttonType = runtime.btnFormType || 'special';
+                hit.conceptMode = runtime.btnFormConceptMode || 'auto';
+                hit.comicMode = runtime.btnFormComicMode || '';
                 hit.charsMode = savedCharsMode;
                 hit.allowCharacters = savedCharsMode !== 'no';
                 hit.defaultScope = runtime.btnFormScope;
@@ -3344,6 +3580,8 @@ function renderMainArtbookWindow() {
                 userIcon: iconStr,
                 categoryId: runtime.btnFormCategoryId || 'cat_custom',
                 buttonType: runtime.btnFormType || 'special',
+                conceptMode: runtime.btnFormConceptMode || 'auto',
+                comicMode: runtime.btnFormComicMode || '',
                 charsMode: savedCharsMode,
                 allowCharacters: savedCharsMode !== 'no',
                 defaultScope: runtime.btnFormScope,
@@ -3601,6 +3839,14 @@ function renderMainArtbookWindow() {
             else if (act === 'set-char-av') { cfg.sendCharAvatarMode = btn.dataset.val || 'sillyimages'; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-user-av') { cfg.sendUserAvatarMode = btn.dataset.val || 'sillyimages'; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-refmode') { cfg.imageRefMode = btn.dataset.rm; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-siref-ui') {
+                const m = btn.dataset.mode;
+                if (m === 'off') { cfg.useExtraSiRefs = false; cfg.imageRefMode = 'off'; }
+                else if (m === 'manual') { cfg.useExtraSiRefs = true; cfg.imageRefMode = 'pick_sillyimages'; }
+                else { cfg.useExtraSiRefs = true; cfg.imageRefMode = 'auto_lorebook'; }
+                saveRootConfig();
+                renderMainArtbookWindow();
+            }
             else if (act === 'toggle-ref') {
                 const uid = btn.dataset.uid;
                 const i = cfg.pickedRefUids.indexOf(uid);
@@ -3611,6 +3857,7 @@ function renderMainArtbookWindow() {
             }
             else if (act === 'refs-all') { cfg.pickedRefUids = refCatalog.map((r) => r.uid); saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'refs-none') { cfg.pickedRefUids = []; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'clear-all-pins') { root.pinnedContextArts = []; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'set-mcnt') {
                 const n = Number(btn.dataset.n);
                 cfg.messageCount = Number.isFinite(n) && n >= 0 ? n : 5;
@@ -3623,7 +3870,7 @@ function renderMainArtbookWindow() {
             else if (act === 'set-trans') { cfg.transportMode = btn.dataset.val; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-storymode') { cfg.storyCaptionMode = btn.dataset.val; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'set-ctxtmode') { cfg.conceptTextMode = btn.dataset.val || 'none'; saveRootConfig(); renderMainArtbookWindow(); }
-            else if (act === 'set-cauto') { cfg.comicAutoContinuity = btn.dataset.val === '1'; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-cauto') { cfg.comicAutoContinuity = btn.dataset.val === '1'; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'del-cat') {
                 const cid = btn.dataset.cid;
                 root.categories = root.categories.filter((c) => c.id !== cid || c.builtin);
@@ -3746,6 +3993,7 @@ function renderMainArtbookWindow() {
 // ── MAGIC WAND MENU ITEM WITH DIRECT QUICK STYLE SWITCHER ──
 
 function syncWandStyleSelect() {
+    if (typeof document === 'undefined') return;
     const sel = document.getElementById('pa-wand-quick-style');
     if (!sel) return;
     const { cfg } = getActiveProfile();
@@ -3930,7 +4178,7 @@ export function __testRenderAllViewsForAudit() {
     const profInfo = getActiveProfile(root);
     const out = {};
     out.home = renderHomeDashboardHtml(root, profInfo);
-    for (const sub of ['preset_mode', 'transport', 'art_workshop', 'formats', 'buttons', 'refining', 'themes', 'inspector', 'guide']) {
+    for (const sub of ['preset_mode', 'transport', 'art_memory', 'art_workshop', 'formats', 'buttons', 'refining', 'themes', 'inspector', 'guide']) {
         runtime.homeSubScreen = sub;
         out['sub_' + sub] = renderSubScreenHtml(root, profInfo);
     }
@@ -3957,5 +4205,5 @@ export function __testRenderAllViewsForAudit() {
     });
     out.album_populated = renderAlbumScreenHtml(root);
     root.albumIndex.pop();
-    return { views: out, resolveDataHideFlags: (c, a) => resolveDataHideFlags(c, a), resolveEffectiveRefOptions: (c, m, a, f) => resolveEffectiveRefOptions(c, m, a, f) };
+    return { views: out, findLatestAutoArt: (m, r) => findLatestChatArtForComicContinuity(m, r), buildCtxArts: (r, c, g, s) => buildContextArtsPayloadForSlot(r, c, g, s), consumePins: (r) => consumePinnedContextArtsAfterSuccessfulBatch(r), resolveDataHideFlags: (c, a) => resolveDataHideFlags(c, a), resolveEffectiveRefOptions: (c, m, a, f) => resolveEffectiveRefOptions(c, m, a, f) };
 }

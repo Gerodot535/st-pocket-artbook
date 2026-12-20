@@ -33,7 +33,7 @@ export const ARTBOOK_BATCH_JSON_SCHEMA = {
                         },
                         characters_in_frame: {
                             type: 'string',
-                            description: 'Who physically appears inside this artwork crop: "none" (zero people), "char_only" (story character without user persona), "user_only" (user persona without story character), or "both".',
+                            description: 'Who physically appears inside this artwork crop: "none" (strictly zero people of any kind), "char_only" (main story character without user persona), "user_only" (user persona without main story character), "both" (both appear), or "other" (only secondary NPCs appear).',
                         },
                         aspect_ratio: {
                             type: 'string',
@@ -174,12 +174,12 @@ export function buildOnArtLanguageDirective(onArtLanguage = 'auto', customLang =
 
 export function buildComicFormatRules(comicPreset = 'auto', comicCustomNote = '') {
     const presetMap = {
-        auto: 'COMIC AESTHETIC & PACING: DYNAMIC ADAPTIVE — choose varied, cinematic camera angles and emotional pacing tailored to the scene.',
-        manhwa: 'COMIC AESTHETIC & PACING: KOREAN MANHWA / VERTICAL WEBTOON — vertical cinematic flow, expressive close-ups, atmospheric transitions, and strong emotional framing.',
-        bara: 'COMIC AESTHETIC & PACING: BARA MANGA / BARA COMIC — bold, high-impact framing emphasizing powerful, heavy, muscular/broad masculine physique, tactile anatomy & presence, expressive facial acting, tight impactful camera angles, and rich physical charisma.',
-        manga: 'COMIC AESTHETIC & PACING: JAPANESE MANGA — dynamic asymmetric and diagonal angles, dramatic perspective foreshortening, expressive reaction cuts, and kinetic flow.',
-        western: 'COMIC AESTHETIC & PACING: WESTERN GRAPHIC NOVEL — widescreen cinematic storytelling shots, moody dramatic lighting & staging, and rich environmental depth.',
-        yonkoma: 'COMIC AESTHETIC & PACING: 4-BEAT SEQUENTIAL TIMING — setup, development, turn/reaction, and payoff.',
+        auto: 'COMIC AESTHETIC & PACING: DYNAMIC SEQUENTIAL COMIC — varied panel sizes, expressive sequential storytelling cuts, clear panel borders/gutters, and vivid character acting.',
+        manhwa: 'COMIC AESTHETIC & PACING: KOREAN MANHWA / VERTICAL WEBTOON — vertical multi-panel webtoon page flow stacked top-to-bottom with clean panel borders/gutters, expressive emotional close-ups, and dramatic vertical pacing.',
+        bara: 'COMIC AESTHETIC & PACING: BARA MANGA / BARA COMIC — bold high-impact comic panels emphasizing powerful, heavy, muscular/broad masculine physique, tactile anatomy & presence, expressive facial acting, tight impactful camera angles, and rich physical charisma.',
+        manga: 'COMIC AESTHETIC & PACING: JAPANESE MANGA — dynamic asymmetric and diagonal manga panel borders, dramatic perspective foreshortening, expressive reaction cuts, and kinetic sequential flow.',
+        western: 'COMIC AESTHETIC & PACING: WESTERN GRAPHIC NOVEL — structured comic book tiers and panels with crisp borders, moody dramatic lighting & staging, and rich environmental depth.',
+        yonkoma: 'COMIC AESTHETIC & PACING: 4-KOMA VERTICAL STRIP — 4 sequential bordered panels stacked vertically from top to bottom (setup, development, turn/reaction, payoff).',
     };
     const base = presetMap[comicPreset] || presetMap.auto;
     const custom = String(comicCustomNote || '').trim()
@@ -194,11 +194,13 @@ function buildConceptCreativeFreedomRules(density = 'max_almanac', kind = 'chara
         ? `\nUSER GLOBAL CONCEPT PREFERENCE: ${String(conceptCustomNote).trim()}`
         : '';
 
-    const densityScale = density === 'focused'
-        ? 'CONCEPT COMPOSITION SCALE: FOCUSED STUDY — compose a clean, spacious layout centered on a dominant primary view with a small number of large, expressive complementary panels.'
-        : density === 'balanced'
-            ? 'CONCEPT COMPOSITION SCALE: BALANCED SPREAD — compose a harmonious multi-panel concept page with a clear focal hierarchy and varied complementary sub-views.'
-            : 'CONCEPT COMPOSITION SCALE: RICH MULTI-PANEL ARTBOOK SPREAD — compose a full, richly detailed multi-panel visual study with varied panel proportions and zero empty wasted void.';
+    const densityScale = density === 'auto'
+        ? ''
+        : density === 'focused'
+            ? 'CONCEPT COMPOSITION SCALE: FOCUSED STUDY — compose a clean, spacious layout centered on a dominant primary view with a small number of large, expressive complementary panels.'
+            : density === 'balanced'
+                ? 'CONCEPT COMPOSITION SCALE: BALANCED SPREAD — compose a harmonious multi-panel concept page with a clear focal hierarchy and varied complementary sub-views.'
+                : 'CONCEPT COMPOSITION SCALE: RICH MULTI-PANEL ARTBOOK SPREAD — compose a full, richly detailed multi-panel visual study with varied panel proportions and zero empty wasted void.';
 
     const subjectFreedom = kind === 'item'
         ? 'CREATIVE FREEDOM (UNINHABITED OBJECT / ARTIFACT CONCEPT): You have complete artistic freedom to invent the most fitting multi-angle visual presentation, breakdown, and layout for this specific object based on its nature, era, and role in the story, with zero people present.'
@@ -225,7 +227,7 @@ const CORE_DIRECTOR_RULES = [
     '1. LIVE CLOTHING & PHYSICAL STATE CONTINUITY (WHEN CHARACTERS ARE ALLOWED): Use canonical character/persona definitions for core identity and build, while tracking the chat history above chronologically up to the target message for ACTUAL CURRENT OUTFIT and CURRENT EXTERNAL/PHYSICAL STATE in this exact moment — never fall back to outdated clothes when the scene changed them!',
     '2. CAMERA, CROP & ANTI-TEMPLATE VARIETY: Invent a genuinely fresh spatial composition, camera angle, viewing height, and exact frame crop tailored to this exact moment and distinct from recently used layouts — describe ONLY anatomy, garments, and details that physically fall inside your chosen frame crop.',
     '3. MULTI-ART SERIES (WHEN COUNT > 1): Every requested artwork MUST show a genuinely different angle, card, page, sub-focus, or sequential beat — NEVER produce duplicate or near-identical prompts!',
-    '4. STRICT STYLE SEPARATION & META-TAG HYGIENE: Describe ONLY visual composition, lighting, subjects, poses, details, and requested on-art text. Do NOT inject default painting/medium tags. When user refining prompts contain meta-rules, framing directives, or XML tags, OBEY their creative/framing instructions completely, and NEVER copy the XML tags, raw tag names, rule titles, or negative meta-words verbatim into the visual prompt — translate their intent directly into positive visual staging!',
+    '4. STRICT STYLE SEPARATION & META-TAG HYGIENE: Keep rendering brushwork/medium neutral so the external style preset controls paint/render texture, EXCEPT when structural layout words (multi-panel comic page, panel borders, gutters, speech bubbles, concept sheet sub-views) are required by the selected mode below. When user refining prompts contain meta-rules, framing directives, or XML tags, OBEY their creative/framing instructions completely, and NEVER copy the XML tags, raw tag names, rule titles, or negative meta-words verbatim into the visual prompt — translate their intent directly into positive visual staging!',
     '5. RICH, UNABRIDGED HIDDEN MEMORY NOTE (MANDATORY): Write a thorough, vivid, high-detail Russian canon note (150-320+ words) covering EVERY concrete visual detail depicted across the artwork(s) AND every spoken dialogue line / plot shift so the RP narrator retains 100% of the story and dialogues even when images are not attached to chat!',
 ].join('\n');
 
@@ -255,7 +257,8 @@ export function buildArtbookPresetCorrectionPrompt({
 }
 
 export function buildInstantArtbookTask({
-    actionKind = 'scene',
+    actionKind = undefined,
+    kind = undefined,
     customButton = null,
     artCount = 1,
     sceneScope = 'from_scene',
@@ -279,6 +282,7 @@ export function buildInstantArtbookTask({
     sceneContext = '',
     recentLayouts = [],
 }) {
+    actionKind = String(actionKind || kind || 'scene').trim();
     const cbPrompt = String(customButton?.prompt || '').trim();
     const cbType = customButton?.buttonType || customButton?.category || 'special';
 
@@ -341,11 +345,11 @@ export function buildInstantArtbookTask({
         lines.push([
             '### CHARACTER PRESENCE (AI AUTO-DECISION PER ARTWORK):',
             '- Decide naturally from the request and scene whether people belong inside each frame crop or whether the shot is purely uninhabited.',
-            '- Declare your choice inside [[PA_CHARS]]none | char_only | user_only | both[[/PA_CHARS]].',
+            '- Declare your choice inside [[PA_CHARS]]none | char_only | user_only | both | other[[/PA_CHARS]].',
             '- Whenever you choose "none", depict ZERO people, hands, or silhouettes and explicitly state inside the English visual_prompt: "no humans, no characters, no people in frame, uninhabited view".',
         ].join('\n'));
     } else {
-        lines.push('### CHARACTER PRESENCE IN FRAME CROP: Declare inside [[PA_CHARS]]char_only | user_only | both | none[[/PA_CHARS]] who physically falls inside each artwork\'s camera crop.');
+        lines.push('### CHARACTER PRESENCE IN FRAME CROP: Declare inside [[PA_CHARS]]char_only | user_only | both | other | none[[/PA_CHARS]] who physically falls inside each artwork\'s camera crop.');
     }
 
     if (effectiveAllowChars && (String(charName || '').trim() || String(userName || '').trim())) {
@@ -360,7 +364,12 @@ export function buildInstantArtbookTask({
         ? supportedAspectRatios
         : ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
     if (!requestedAspectRatio || requestedAspectRatio === 'ai_auto') {
-        lines.push(`### FRAME ASPECT RATIO (AI AUTO-CHOICE): Select the single best-fitting aspect ratio for each artwork strictly from [${allowedRatios.join(', ')}] matching your camera angle and composition, and output it inside [[PA_ASPECT]]...[[/PA_ASPECT]].`);
+        const comicPageHint = (effectiveIsComic && !isComicArtPlusStory)
+            ? ((comicPreset === 'manhwa' || comicPreset === 'yonkoma')
+                ? ' Because this is a vertical multi-panel strip/webtoon page, strongly prefer a vertical portrait ratio from the allowed list (never pick horizontal widescreen if a portrait ratio is available).'
+                : ' Because this is a multi-panel comic book page, prefer a vertical page ratio (or balanced page ratio) from the allowed list so 3-6 panels and speech bubbles fit legibly.')
+            : '';
+        lines.push(`### FRAME ASPECT RATIO (AI AUTO-CHOICE): Select the single best-fitting aspect ratio for each artwork strictly from [${allowedRatios.join(', ')}] matching your camera angle and composition, and output it inside [[PA_ASPECT]]...[[/PA_ASPECT]].${comicPageHint}`);
     } else if (requestedAspectRatio !== 'native') {
         lines.push(`### FRAME ASPECT RATIO: Compose every artwork for ${requestedAspectRatio} and output [[PA_ASPECT]]${requestedAspectRatio}[[/PA_ASPECT]].`);
     }
@@ -396,9 +405,15 @@ export function buildInstantArtbookTask({
             lines.push(`Since count is ${safeCount}, make each of the ${safeCount} artworks a distinct card, spread, angle, or thematic facet of "${customButton?.name || 'Custom'}" — never repeat the same image!`);
         }
         if (effectiveIsConcept) {
-            lines.push(buildConceptCreativeFreedomRules(conceptDensity, effectiveAllowChars ? 'character' : 'item', conceptCustomNote));
+            const btnConceptMode = customButton?.conceptMode || 'auto';
+            const resolvedBtnDensity = btnConceptMode === 'inherit' ? conceptDensity : btnConceptMode;
+            lines.push(buildConceptCreativeFreedomRules(resolvedBtnDensity, effectiveAllowChars ? 'character' : 'item', conceptCustomNote));
         } else if (effectiveIsComic) {
-            lines.push(buildComicFormatRules(comicPreset, comicCustomNote));
+            const resolvedBtnComic = customButton?.comicMode ? customButton.comicMode : comicPreset;
+            lines.push(buildComicFormatRules(resolvedBtnComic, comicCustomNote));
+            if (!isComicArtPlusStory) {
+                lines.push('COMIC PANEL & BUBBLE STRUCTURE INSIDE English visual_prompt: Explicitly structure the English visual_prompt as a multi-panel comic page divided into distinct bordered panels with gutters ("Panel 1: ...; Panel 2: ...; Panel 3: ...")' + (onArtLanguage === 'none' ? ' with zero speech bubbles.' : ' and explicitly describe visible drawn comic speech bubbles / thought bubbles inside the panels containing exact spoken lines in double quotes!'));
+            }
         }
     } else if (effectiveIsPureScene) {
         lines.push([
@@ -425,10 +440,12 @@ export function buildInstantArtbookTask({
             lines.push([
                 `\n### SUBJECT: MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS (${safeCount === 1 ? '1 full multi-panel comic page with 3-6 varied dynamic panels' : `${safeCount} sequential multi-panel comic pages continuing beat-by-beat, each page having 3-5 varied panels on one canvas`})`,
                 buildComicFormatRules(comicPreset, comicCustomNote),
-                'Maintain exact face, hair, current clothing, and physical condition consistency across every panel.',
+                'MANDATORY MULTI-PANEL PAGE BLUEPRINT INSIDE English visual_prompt (NEVER WRITE A SINGLE UNDIVIDED SCENE!):',
+                '- Open the English visual_prompt by explicitly stating that the image is a multi-panel comic page divided into distinct sequential panels separated by visible panel borders and gutters.',
+                '- Explicitly break down every panel inside the English visual_prompt ("Panel 1: [camera angle, action, expression]... Panel 2: ... Panel 3: ... Panel 4: ..."), keeping exact face, hair, current clothing, and physical state consistent across all panels.',
                 onArtLanguage === 'none'
-                    ? 'Tell the story purely through expressive acting, gestures, and dynamic framing with zero text bubbles.'
-                    : 'Boldly write natural spoken lines and inner thoughts directly inside double quotes in the single requested ON-ART TEXT LANGUAGE! Specify speaker and bubble shape, plus expressive on-canvas SFX.',
+                    ? '- Tell the story purely through expressive acting, gestures, and dynamic panel framing with STRICTLY ZERO speech bubbles or written text.'
+                    : '- VISIBLE DRAWN SPEECH BUBBLES ARE MANDATORY: Inside the panels of the English visual_prompt, explicitly instruct the image generator to draw crisp comic speech bubbles (and thought bubbles / SFX where fitting) pointing to the speaking character with the exact dialogue text written inside double quotes in the requested ON-ART TEXT LANGUAGE!',
             ].join('\n'));
         }
     } else if (actionKind === 'idea') {
