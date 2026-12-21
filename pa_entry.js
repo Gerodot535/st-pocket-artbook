@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.0-beta-mxxgvj7i';
+} from './modules/pab_core_utils.js?v=1.8.0-beta-mxxhbims';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.0-beta-mxxgvj7i';
+} from './modules/pab_art_engine.js?v=1.8.0-beta-mxxhbims';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.0-beta-mxxgvj7i';
+} from './modules/pab_llm_runner.js?v=1.8.0-beta-mxxhbims';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +35,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.0-beta-mxxgvj7i';
+} from './modules/pa_prompts.js?v=1.8.0-beta-mxxhbims';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -60,7 +60,7 @@ import {
     syncAlbumAndChatGroup as syncAlbumAndChatGroupCore,
     deleteGroupEverywhere as deleteGroupEverywhereCore,
     importUnindexedSillyImagesFromChatToAlbum as importSiArtsCore,
-} from './modules/pa_runtime_helpers.js?v=1.8.0-beta-mxxgvj7i';
+} from './modules/pa_runtime_helpers.js?v=1.8.0-beta-mxxhbims';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -1651,7 +1651,7 @@ function mountSingleBotMessage(mesEl) {
                             <button type="button" class="pa-mini-btn" data-pa="back-grid">${ICONS.left}<span>Назад</span></button>
                         </div>
 
-                        <div style="display:flex;flex-direction:column;gap:6px;width:100%">
+                        <div style="display:flex;flex-direction:column;gap:9px;width:100%">
                             <div class="ps-seg ps-seg-2" style="width:100%">
                                 <button type="button" class="ps-seg-btn ${pending.charsMode !== 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="auto">С героями (Авто)</button>
                                 <button type="button" class="ps-seg-btn ${pending.charsMode === 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="no">Без людей (пейзаж / предмет)</button>
@@ -1671,21 +1671,30 @@ function mountSingleBotMessage(mesEl) {
                             const isSpecialPending = Boolean(customBtnObj && (customBtnObj.buttonType || 'special') === 'special');
 
                             const msgShortLbl = curMsgCnt === 'all' ? 'все сообщ.' : `${curMsgCnt} сообщ.`;
-                            const msgControlsHtml = `
-                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
-                                    <span class="pa-pop-lbl">Сообщений чата${pending.sceneScope === 'off_plot' ? ' (контекст)' : ''}:</span>
-                                    <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
+                            const isMcntHelpOn = runtime.popOpenHelpId === 'pop_mcnt';
+                            const buildMsgControlsHtml = (withTopSep = true) => `
+                                <div class="pa-mode-field ${withTopSep ? 'pa-has-sep' : ''}">
+                                    <div class="pa-mode-field-head">
+                                        <span class="pa-pop-lbl">Сообщений чата${pending.sceneScope === 'off_plot' ? ' (контекст)' : ''}:</span>
+                                        <button type="button" class="pa-q-btn ${isMcntHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_mcnt" title="Подсказка о сообщениях чата">${ICONS.help}</button>
+                                    </div>
+                                    <div class="pa-mode-chips-row">
                                         ${[0, 1, 3, 5, 10, 'all'].map((n) => `
                                             <button type="button" class="pa-count-btn ${curMsgCnt === n ? 'pa-on' : ''}" data-pa="set-pop-mcnt" data-n="${n}">${n === 'all' ? 'Все' : n}</button>
                                         `).join('')}
-                                        <input type="number" min="0" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${typeof curMsgCnt === 'number' ? curMsgCnt : ''}" placeholder="0-500" style="width:58px !important;height:26px !important;padding:0 6px !important;font-size:11.6px !important;text-align:center" />
+                                        <input type="number" min="0" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${typeof curMsgCnt === 'number' ? curMsgCnt : ''}" placeholder="0-500" style="width:66px !important;height:34px !important;padding:0 6px !important;font-size:12.8px !important;text-align:center" />
                                     </div>
+                                    ${isMcntHelpOn ? `
+                                        <div class="pa-q-box">
+                                            Определяет, сколько последних сообщений диалога Текстовый ИИ прочитает перед сборкой иллюстрации. Значение <strong>«0»</strong> полностью отключает историю чата (берутся только анкеты героев — удобно для экономии токенов и образов вне текущей сцены), а <strong>«Все»</strong> передаёт весь доступный диалог.
+                                        </div>
+                                    ` : ''}
+                                    ${pending.sceneScope === 'off_plot' ? `
+                                        <div class="ps-sub" style="padding:7px 10px;border-radius:7px;border:1px solid var(--ps-line-strong);background:var(--ps-card);font-size:11.8px;line-height:1.45">
+                                            Режим «Вне сюжета» не влияет на историю РП. Оставьте <strong>0</strong> (только анкеты героев) или выберите сообщения выше чисто для фонового контекста.
+                                        </div>
+                                    ` : ''}
                                 </div>
-                                ${pending.sceneScope === 'off_plot' ? `
-                                    <div class="ps-sub" style="padding:5px 8px;border-radius:7px;border:1px solid var(--ps-line-strong);background:var(--ps-card);font-size:11.4px">
-                                        «Вне сюжета» не меняет историю РП. Оставь <strong>0</strong> (только анкеты героев) или выбери сообщения чата выше чисто для контекста.
-                                    </div>
-                                ` : ''}
                             `;
 
                             if (isComicPending) {
@@ -1708,17 +1717,19 @@ function mountSingleBotMessage(mesEl) {
                                             <span class="pa-mode-spoiler-chev">${ICONS.chevDown}</span>
                                         </summary>
                                         <div class="pa-mode-spoiler-body">
-                                            <select class="ps-select" data-pa-comic-preset="1">
-                                                ${COMIC_PRESET_OPTIONS.map((cp) => `
-                                                    <option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>Комикс: ${esc(cp.label)}</option>
-                                                `).join('')}
-                                            </select>
-                                            <select class="ps-select" data-pa-comic-deliv="1">
-                                                ${COMIC_DELIVERY_OPTIONS.map((cd) => `
-                                                    <option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>
-                                                `).join('')}
-                                            </select>
-                                            ${msgControlsHtml}
+                                            <div class="pa-mode-field">
+                                                <select class="ps-select" data-pa-comic-preset="1">
+                                                    ${COMIC_PRESET_OPTIONS.map((cp) => `
+                                                        <option value="${esc(cp.id)}" ${(cfg.comicPreset || 'auto') === cp.id ? 'selected' : ''}>Комикс: ${esc(cp.label)}</option>
+                                                    `).join('')}
+                                                </select>
+                                                <select class="ps-select" data-pa-comic-deliv="1">
+                                                    ${COMIC_DELIVERY_OPTIONS.map((cd) => `
+                                                        <option value="${esc(cd.id)}" ${(cfg.comicDelivery || 'single_page') === cd.id ? 'selected' : ''}>${esc(cd.label)}</option>
+                                                    `).join('')}
+                                                </select>
+                                            </div>
+                                            ${buildMsgControlsHtml(true)}
                                         </div>
                                     </details>
                                 `;
@@ -1760,25 +1771,26 @@ function mountSingleBotMessage(mesEl) {
                                             <span class="pa-mode-spoiler-chev">${ICONS.chevDown}</span>
                                         </summary>
                                         <div class="pa-mode-spoiler-body">
-                                            ${isConceptPending ? `
-                                                <select class="ps-select" data-pa-concept-density="1">
-                                                    <option value="auto" ${cfg.conceptDensity === 'auto' ? 'selected' : ''}>Масштаб: По макету кнопки (Авто)</option>
-                                                    <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Масштаб: Богатый лист (максимум деталей)</option>
-                                                    <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Масштаб: Средний лист (баланс)</option>
-                                                    <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Масштаб: Крупный фокус (1-2 плана)</option>
-                                                </select>
-                                            ` : ''}
-                                            <div class="ps-seg ps-seg-2" style="width:100%">
-                                                ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
-                                                    <button type="button" class="ps-seg-btn ${curTxtMode === ct.id ? 'ps-on' : ''}" data-pa="set-pop-ctxt" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
-                                                `).join('')}
+                                            <div class="pa-mode-field">
+                                                ${isConceptPending ? `
+                                                    <select class="ps-select" data-pa-concept-density="1">
+                                                        <option value="auto" ${cfg.conceptDensity === 'auto' ? 'selected' : ''}>Масштаб: По макету кнопки (Авто)</option>
+                                                        <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Масштаб: Богатый лист (максимум деталей)</option>
+                                                        <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Масштаб: Средний лист (баланс)</option>
+                                                        <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Масштаб: Крупный фокус (1-2 плана)</option>
+                                                    </select>
+                                                ` : ''}
+                                                <div class="ps-seg ps-seg-2" style="width:100%">
+                                                    ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
+                                                        <button type="button" class="ps-seg-btn ${curTxtMode === ct.id ? 'ps-on' : ''}" data-pa="set-pop-ctxt" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
+                                                    `).join('')}
+                                                </div>
                                             </div>
-                                            <div style="display:flex;flex-direction:column;gap:5px;width:100%">
-                                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                                                    <span style="display:inline-flex;align-items:center;gap:6px">
-                                                        <span class="pa-pop-lbl">Нумерация на листе:</span>
-                                                        <button type="button" class="pa-q-btn ${isCnumHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cnum" title="Подсказка о нумерации">${ICONS.help}</button>
-                                                    </span>
+
+                                            <div class="pa-mode-field pa-has-sep">
+                                                <div class="pa-mode-field-head">
+                                                    <span class="pa-pop-lbl">Нумерация на листе:</span>
+                                                    <button type="button" class="pa-q-btn ${isCnumHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cnum" title="Подсказка о нумерации">${ICONS.help}</button>
                                                 </div>
                                                 <div class="ps-seg ps-seg-3" style="width:100%">
                                                     <button type="button" class="ps-seg-btn ${curNumMode === 'auto' ? 'ps-on' : ''}" data-pa="set-pop-cnum" data-val="auto">Нумерация: Авто</button>
@@ -1791,18 +1803,17 @@ function mountSingleBotMessage(mesEl) {
                                                     </div>
                                                 ` : ''}
                                             </div>
-                                            <div style="display:flex;flex-direction:column;gap:5px;width:100%">
-                                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
-                                                    <span style="display:inline-flex;align-items:center;gap:5px">
-                                                        <span class="pa-pop-lbl">Блоков:</span>
-                                                        <button type="button" class="pa-q-btn ${isCblkHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cblk" title="Что такое блоки на концепт-арте">${ICONS.help}</button>
-                                                    </span>
-                                                    <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
-                                                        ${[0, 6, 12, 20, 30].map((n) => `
-                                                            <button type="button" class="pa-count-btn ${curBlkCnt === n ? 'pa-on' : ''}" data-pa="set-pop-cblk" data-n="${n}">${n === 0 ? 'Авто' : n}</button>
-                                                        `).join('')}
-                                                        <input type="number" min="1" max="80" class="ps-in" data-pa-custom-cblk="1" value="${curBlkCnt > 0 ? curBlkCnt : ''}" placeholder="1-80" title="Желаемое число блоков на листе (1-80)" style="width:54px !important;height:26px !important;padding:0 5px !important;font-size:11.5px !important;text-align:center" />
-                                                    </div>
+
+                                            <div class="pa-mode-field pa-has-sep">
+                                                <div class="pa-mode-field-head">
+                                                    <span class="pa-pop-lbl">Блоков на листе:</span>
+                                                    <button type="button" class="pa-q-btn ${isCblkHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cblk" title="Что такое блоки на концепт-арте">${ICONS.help}</button>
+                                                </div>
+                                                <div class="pa-mode-chips-row">
+                                                    ${[0, 6, 12, 20, 30].map((n) => `
+                                                        <button type="button" class="pa-count-btn ${curBlkCnt === n ? 'pa-on' : ''}" data-pa="set-pop-cblk" data-n="${n}">${n === 0 ? 'Авто' : n}</button>
+                                                    `).join('')}
+                                                    <input type="number" min="1" max="80" class="ps-in" data-pa-custom-cblk="1" value="${curBlkCnt > 0 ? curBlkCnt : ''}" placeholder="1-80" title="Желаемое число блоков на листе (1-80)" style="width:64px !important;height:34px !important;padding:0 6px !important;font-size:12.8px !important;text-align:center" />
                                                 </div>
                                                 ${isCblkHelpOn ? `
                                                     <div class="pa-q-box">
@@ -1810,7 +1821,8 @@ function mountSingleBotMessage(mesEl) {
                                                     </div>
                                                 ` : ''}
                                             </div>
-                                            ${msgControlsHtml}
+
+                                            ${buildMsgControlsHtml(true)}
                                         </div>
                                     </details>
                                 `;
@@ -1832,7 +1844,7 @@ function mountSingleBotMessage(mesEl) {
                                         <span class="pa-mode-spoiler-chev">${ICONS.chevDown}</span>
                                     </summary>
                                     <div class="pa-mode-spoiler-body">
-                                        ${msgControlsHtml}
+                                        ${buildMsgControlsHtml(false)}
                                     </div>
                                 </details>
                             `;
@@ -1897,7 +1909,7 @@ function mountSingleBotMessage(mesEl) {
                                     `;
                                 })()}
 
-                                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;width:100%">
+                                <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;width:100%">
                                     ${visibleRefs.map((rp) => {
                                         const on = isRefiningPromptActive(rp);
                                         const tag = rp.scope === 'chat' ? ' [Чат]' : '';

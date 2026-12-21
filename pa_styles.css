@@ -406,12 +406,36 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
     transform: rotate(180deg);
 }
 .pa-mode-spoiler-body {
-    padding: 10px;
+    padding: 14px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    background: var(--ps-field);
+    border-top: 1px solid var(--ps-line-strong);
+}
+.pa-mode-field {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    background: var(--ps-field);
-    border-top: 1px solid var(--ps-line-strong);
+    width: 100%;
+}
+.pa-mode-field.pa-has-sep {
+    padding-top: 12px;
+    border-top: 1px solid var(--ps-line);
+}
+.pa-mode-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+}
+.pa-mode-chips-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    width: 100%;
 }
 .pa-addon-dot { font-size: 10.6px; color: var(--ps-accent); font-weight: 700; }
 .pa-mini-addon-body {
@@ -1545,10 +1569,31 @@ html body #chat .pa-mes-host input[type="number"].ps-in {
 .pa-mes-host .pa-popover {
     width: 100% !important;
     max-width: 100% !important;
-    padding: 14px !important;
-    gap: 12px !important;
+    padding: 15px !important;
+    gap: 13px !important;
     border-radius: 10px !important;
     box-sizing: border-box !important;
+}
+.pa-mes-host .pa-refine-box {
+    gap: 12px !important;
+    padding-top: 10px !important;
+}
+.pa-mes-host details.pa-mini-addon > summary {
+    padding: 9px 12px !important;
+    font-size: 12.4px !important;
+}
+.pa-mes-host .pa-mini-addon-body {
+    padding: 12px !important;
+    gap: 11px !important;
+}
+.pa-mes-host .pa-q-btn {
+    width: 24px !important;
+    height: 24px !important;
+}
+.pa-mes-host .pa-q-box {
+    padding: 10px 12px !important;
+    font-size: 12.3px !important;
+    line-height: 1.5 !important;
 }
 .pa-mes-host .pa-pop-top {
     padding-bottom: 8px !important;
