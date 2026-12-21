@@ -192,7 +192,7 @@ export function sanitizeAspectForProvider(rawAspect = 'native', apiType = '') {
     return clean;
 }
 
-export const DEFAULT_IMAGE_REQUEST_TIMEOUT_MS = 120_000;
+export const DEFAULT_IMAGE_REQUEST_TIMEOUT_MS = 480_000;
 export const MAX_IMAGE_DOWNLOAD_BYTES = 60 * 1024 * 1024;
 
 export const lastRequestDiagnostics = {

@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.8.0-beta-mxx8bxzr';
+} from './pab_core_utils.js?v=1.8.0-beta-mxxgf578';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -80,7 +80,7 @@ export const SILLYIMAGES_DEFAULT_CONNECTION_FIELDS = Object.freeze({
     naisteraSampler: 'k_euler_ancestral',
     naisteraPolling: false,
     naisteraPollIntervalMs: 3000,
-    naisteraPollTimeoutMs: 120000,
+    naisteraPollTimeoutMs: 480000,
     novelaiNeverSpendAnlas: true,
     novelaiResolution: 'normal',
     novelaiAspectRatio: '2:3',
@@ -2948,11 +2948,14 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                         delegatedPrompt = supportsDedicatedNegative ? promptWithRefOnly : promptWithRefText;
                     }
                 } else if (styleWrapMode === 'sillyimages_tag') {
-                    delegatedStyle = styleText;
                     if (isPlainTagProvider) {
+                        delegatedStyle = styleText;
                         delegatedPrompt = supportsDedicatedNegative ? unstyledWithRefOnly : unstyledWithRefText;
-                    } else if (supportsDedicatedNegative) {
-                        delegatedPrompt = promptWithRefOnly;
+                    } else {
+                        // Style block [STYLE: ...] is already cleanly prepended inside promptWithRefOnly/promptWithRefText;
+                        // keep delegatedStyle empty so SillyImages STYLE_BLOCK_RE (/[^\]]*/) never truncates bracketed NAI tags like [soft lighting]!
+                        delegatedStyle = '';
+                        delegatedPrompt = supportsDedicatedNegative ? promptWithRefOnly : promptWithRefText;
                     }
                 } else if (supportsDedicatedNegative) {
                     delegatedPrompt = promptWithRefOnly;
@@ -2992,7 +2995,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 }
                 let bridgeTimerId = null;
                 try {
-                    const effectiveArtTimeoutMs = Math.max(5000, Number(timeoutMs) || 120000);
+                    const effectiveArtTimeoutMs = Math.max(5000, Number(timeoutMs) || 480000);
                     const generated = await Promise.race([
                         liveReqProv.generate({
                             prompt: delegatedPrompt,
@@ -3128,7 +3131,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             if (j?.job_id) {
                 const jobBase = base.replace(/\/api\/generate\/?$/i, '').replace(/\/$/, '');
                 const pollInterval = Math.max(1000, Math.min(30000, Number(imgCfg.naisteraPollIntervalMs) || 3000));
-                const maxPollDeadline = Date.now() + Math.min(timeoutMs, Number(imgCfg.naisteraPollTimeoutMs) || 120000);
+                const maxPollDeadline = Date.now() + Math.min(timeoutMs, Number(imgCfg.naisteraPollTimeoutMs) || 480000);
                 let poll = 0;
                 while (Date.now() < maxPollDeadline) {
                     poll += 1;
