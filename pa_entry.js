@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
+} from './modules/pab_core_utils.js?v=1.8.0-beta-mxx8bxzr';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.7.1-beta-mxvsqkw6';
+} from './modules/pab_art_engine.js?v=1.8.0-beta-mxx8bxzr';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.7.1-beta-mxvsqkw6';
+} from './modules/pab_llm_runner.js?v=1.8.0-beta-mxx8bxzr';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -29,12 +29,13 @@ import {
     COMIC_PRESET_OPTIONS,
     COMIC_DELIVERY_OPTIONS,
     CONCEPT_TEXT_MODE_OPTIONS,
+    customButtonHasTextLayout,
     resolveBuiltinAllowCharacters,
     buildInstantArtbookTask,
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.7.1-beta-mxvsqkw6';
+} from './modules/pa_prompts.js?v=1.8.0-beta-mxx8bxzr';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -59,7 +60,7 @@ import {
     syncAlbumAndChatGroup as syncAlbumAndChatGroupCore,
     deleteGroupEverywhere as deleteGroupEverywhereCore,
     importUnindexedSillyImagesFromChatToAlbum as importSiArtsCore,
-} from './modules/pa_runtime_helpers.js?v=1.7.1-beta-mxvsqkw6';
+} from './modules/pa_runtime_helpers.js?v=1.8.0-beta-mxx8bxzr';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -69,6 +70,7 @@ const ICONS = {
     home: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>`,
     album: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="12" rx="1.5"/><rect x="13" y="4" width="7" height="12" rx="1.5"/><path d="M7 20h10"/></svg>`,
     scene: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M22 16l-5.5-5.5L7 20"/></svg>`,
+    portrait: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="16" height="19" rx="2.2"/><circle cx="12" cy="9.5" r="3"/><path d="M7.5 18.5a4.8 4.8 0 0 1 9 0"/></svg>`,
     char: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>`,
     item: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 9 12 22 5 9 12 2"/><line x1="5" y1="9" x2="19" y2="9"/></svg>`,
     loc: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-5h6v5"/></svg>`,
@@ -233,6 +235,7 @@ const BUILTIN_CATEGORIES = [
 
 const BUILTIN_ACTIONS = [
     { kind: 'scene', label: 'Сцена', iconKey: 'scene', categoryId: 'cat_story', allowCharacters: true },
+    { kind: 'portrait', label: 'Портрет', iconKey: 'portrait', categoryId: 'cat_story', allowCharacters: true },
     { kind: 'comic', label: 'Комикс', iconKey: 'comic', categoryId: 'cat_story', allowCharacters: true },
     { kind: 'idea', label: 'Своя идея', iconKey: 'spark', categoryId: 'cat_story', allowCharacters: true },
     { kind: 'character', label: 'Персонаж', iconKey: 'char', categoryId: 'cat_concepts', allowCharacters: true },
@@ -257,6 +260,7 @@ function createDefaultProfileData() {
         imageSource: 'auto', // 'auto' | 'inline_image_gen' | 'st_sd'
         imageProfileId: '',
         imageStyleId: '',
+        styleOrder: 'style_first', // 'style_first' (default: Style -> AI Prompt) | 'prompt_first' (AI Prompt -> Style at end)
         customStyleText: '',
         stSdCustomStyle: '',
         imageNegativeId: '',
@@ -272,6 +276,8 @@ function createDefaultProfileData() {
         customOnArtLanguage: '',
         conceptDensity: 'max_almanac', // 'max_almanac' | 'balanced' | 'focused'
         conceptTextMode: 'none', // 'none' (default: 100% textless concept art!) | 'nameplate' | 'labels'
+        conceptNumbering: 'auto', // 'auto' | 'no_numbers' | 'numbered'
+        conceptBlockCount: 0, // 0 = auto, 1..80 = target number of blocks on sheet
         conceptCustomNote: '',
         comicPreset: 'auto',
         comicDelivery: 'single_page', // 'single_page' | 'art_plus_story'
@@ -287,13 +293,14 @@ function createDefaultProfileData() {
         hideCharDefinitions: false, // Unchecked by default -> {{description}} & {{persona}} sent naturally via <DATABASE>!
         hideWorldInfo: false, // Unchecked by default -> Lorebooks & Memory sent naturally via <DATABASE>!
         reasoningEffort: 'auto',
-        messageCount: 5, // 0 = all chat messages, 1..500 = exact custom number
+        messageCount: 5, // 'all' = all chat messages, 0 = zero chat messages (no chat history), 1..500 = exact custom number
     };
 }
 
 function defaultRootConfig() {
     return {
         theme: 'dore',
+        arrowOpacity: 45,
         showBotButton: true,
         showHelpButtons: true,
         artCount: 1,
@@ -305,7 +312,7 @@ function defaultRootConfig() {
         categories: [...BUILTIN_CATEGORIES],
         customButtons: [DEFAULT_NEWS_BUTTON],
         refiningPrompts: [],
-        aiHelperPromptLang: 'auto',
+        aiHelperPromptLang: 'en',
         pinnedContextArts: [],
         consumedAutoRefUrls: [],
         albumIndex: [],
@@ -348,6 +355,8 @@ const runtime = {
     btnFormNewCatName: '',
     btnFormType: 'special',
     btnFormConceptMode: 'auto',
+    btnFormConceptTextMode: 'auto',
+    btnFormPromptLang: 'en',
     btnFormComicMode: '',
     btnFormAllowChars: 'auto',
     btnFormScope: 'from_scene',
@@ -388,10 +397,24 @@ function safeThumbSrc(p) {
     return `/${s}`;
 }
 
+function normalizeMessageCountSetting(val) {
+    if (val === 'all' || val === -1 || val === '-1') return 'all';
+    if (val === 0 || val === '0') return 0;
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return Math.max(1, Math.min(500, Math.round(n)));
+    return 5;
+}
+
+function resolveDefaultPlotMessageCount(cfg) {
+    const norm = normalizeMessageCountSetting(cfg?.messageCount ?? 5);
+    return norm === 0 ? 5 : norm;
+}
+
 function formatMessageCountLabel(cnt) {
-    const n = Number(cnt);
-    if (n === 0) return 'Все сообщ.';
-    return `${Math.max(1, Math.min(500, Number.isFinite(n) && n > 0 ? Math.round(n) : 5))} сообщ.`;
+    const norm = normalizeMessageCountSetting(cnt);
+    if (norm === 'all') return 'Все сообщ.';
+    if (norm === 0) return '0 сообщ. (без чата)';
+    return `${norm} сообщ.`;
 }
 
 function getComicPresetLabelRu(presetId) {
@@ -429,12 +452,23 @@ function getRootConfig() {
     }
 
     if (!Array.isArray(cur.customButtons)) cur.customButtons = [DEFAULT_NEWS_BUTTON];
-    if (!['auto', 'en', 'ru'].includes(cur.aiHelperPromptLang)) cur.aiHelperPromptLang = 'auto';
+    if (!['en', 'ru'].includes(cur.aiHelperPromptLang)) cur.aiHelperPromptLang = 'en';
     cur.customButtons.forEach((cb) => {
         if (!cb.categoryId) cb.categoryId = 'cat_custom';
         if (!cb.buttonType) cb.buttonType = cb.category || 'special';
         if (cb.allowCharacters === undefined) cb.allowCharacters = true;
+        if (!cb.conceptTextMode) cb.conceptTextMode = 'auto';
     });
+
+    if (!cur.migratedMsgCountZeroV18) {
+        cur.migratedMsgCountZeroV18 = true;
+        for (const pr of cur.presets) {
+            if (pr?.data && pr.data.messageCount === 0) pr.data.messageCount = 'all';
+        }
+        for (const cp of Object.values(cur.chatProfiles)) {
+            if (cp?.data && cp.data.messageCount === 0) cp.data.messageCount = 'all';
+        }
+    }
 
     if (!Array.isArray(cur.refiningPrompts)) cur.refiningPrompts = [];
     for (const [k, v] of Object.entries(base)) {
@@ -553,37 +587,244 @@ function getActiveRefiningPromptTexts(root = getRootConfig()) {
 
 function openZoom(url, title = 'Арт сцены') {
     if (!url) return;
+    const plusSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
     if (!zoomDlg) {
         zoomDlg = document.createElement('dialog');
         zoomDlg.id = 'pa-zoom-dialog';
         zoomDlg.innerHTML = `
             <div class="pa-zoom-wrap">
                 <div class="pa-zoom-bar">
-                    <strong id="pa-z-title" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></strong>
-                    <div style="display:flex;gap:6px">
-                        <button type="button" class="pa-mini-btn" id="pa-z-toggle">2x Зум</button>
-                        <button type="button" class="pa-mini-btn" id="pa-z-close">${ICONS.close}</button>
+                    <strong id="pa-z-title" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1"></strong>
+                    <div class="pa-zoom-ctrls">
+                        <button type="button" class="pa-mini-btn pa-sq-btn" id="pa-z-out" title="Отдалить">${ICONS.minus}</button>
+                        <button type="button" class="pa-mini-btn" id="pa-z-reset" title="Сбросить масштаб" style="min-width:52px;justify-content:center">100%</button>
+                        <button type="button" class="pa-mini-btn pa-sq-btn" id="pa-z-in" title="Приблизить">${plusSvg}</button>
+                        <button type="button" class="pa-mini-btn pa-sq-btn" id="pa-z-close" title="Закрыть">${ICONS.close}</button>
                     </div>
                 </div>
-                <div class="pa-zoom-stage" id="pa-z-stage"><img id="pa-z-img" alt="Art" /></div>
+                <div class="pa-zoom-stage" id="pa-z-stage">
+                    <img id="pa-z-img" alt="Art" draggable="false" />
+                </div>
             </div>
         `;
         document.body.appendChild(zoomDlg);
+
         const st = zoomDlg.querySelector('#pa-z-stage');
-        const zb = zoomDlg.querySelector('#pa-z-toggle');
-        const flip = () => {
-            const on = st.classList.toggle('pa-2x');
-            zb.textContent = on ? '1x Экран' : '2x Зум';
+        const img = zoomDlg.querySelector('#pa-z-img');
+        const resetBtn = zoomDlg.querySelector('#pa-z-reset');
+        const zState = { scale: 1, tx: 0, ty: 0, smooth: false };
+        zoomDlg._paZoomState = zState;
+
+        const MIN_SCALE = 1;
+        const MAX_SCALE = 6;
+
+        const clampTransform = () => {
+            if (zState.scale <= 1.01) {
+                zState.scale = 1;
+                zState.tx = 0;
+                zState.ty = 0;
+                return;
+            }
+            const sr = st.getBoundingClientRect();
+            const iw = img.offsetWidth || sr.width;
+            const ih = img.offsetHeight || sr.height;
+            const maxTx = Math.max(0, (iw * zState.scale - sr.width) / 2 + 28);
+            const maxTy = Math.max(0, (ih * zState.scale - sr.height) / 2 + 28);
+            zState.tx = Math.max(-maxTx, Math.min(maxTx, zState.tx));
+            zState.ty = Math.max(-maxTy, Math.min(maxTy, zState.ty));
         };
-        zb.addEventListener('click', flip);
-        st.addEventListener('dblclick', flip);
+
+        const applyTransform = (animate = false) => {
+            clampTransform();
+            img.style.transition = animate ? 'transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none';
+            img.style.transform = `translate3d(${zState.tx.toFixed(1)}px, ${zState.ty.toFixed(1)}px, 0) scale(${zState.scale.toFixed(3)})`;
+            st.classList.toggle('is-zoomed', zState.scale > 1.01);
+            resetBtn.textContent = `${Math.round(zState.scale * 100)}%`;
+        };
+        zoomDlg._paApplyZoom = applyTransform;
+
+        const zoomAtClientPoint = (clientX, clientY, targetScale, animate = false) => {
+            const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, targetScale));
+            const sr = st.getBoundingClientRect();
+            const cx = sr.left + sr.width / 2;
+            const cy = sr.top + sr.height / 2;
+            const px = clientX - cx;
+            const py = clientY - cy;
+            const ix = (px - zState.tx) / zState.scale;
+            const iy = (py - zState.ty) / zState.scale;
+            zState.scale = next;
+            zState.tx = px - ix * next;
+            zState.ty = py - iy * next;
+            applyTransform(animate);
+        };
+
+        const stepZoomCenter = (factor) => {
+            const sr = st.getBoundingClientRect();
+            zoomAtClientPoint(sr.left + sr.width / 2, sr.top + sr.height / 2, zState.scale * factor, true);
+        };
+
+        zoomDlg.querySelector('#pa-z-in').addEventListener('click', () => stepZoomCenter(1.45));
+        zoomDlg.querySelector('#pa-z-out').addEventListener('click', () => stepZoomCenter(1 / 1.45));
+        resetBtn.addEventListener('click', () => {
+            zState.scale = 1;
+            zState.tx = 0;
+            zState.ty = 0;
+            applyTransform(true);
+        });
+
+        const cycleDoubleTapZoom = (clientX, clientY) => {
+            const next = zState.scale < 1.8 ? 2.5 : (zState.scale < 3.6 ? 4.5 : 1);
+            if (next === 1) {
+                zState.scale = 1;
+                zState.tx = 0;
+                zState.ty = 0;
+                applyTransform(true);
+            } else {
+                zoomAtClientPoint(clientX, clientY, next, true);
+            }
+        };
+
+        // Wheel zoom (Desktop / Trackpad)
+        st.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.18 : (1 / 1.18);
+            zoomAtClientPoint(e.clientX, e.clientY, zState.scale * factor, false);
+        }, { passive: false });
+
+        // Touch gestures: 2-finger Pinch-to-Zoom + 1-finger Pan + Double-Tap to focal detail
+        let pinchDist0 = 0;
+        let pinchScale0 = 1;
+        let lastMidX = 0;
+        let lastMidY = 0;
+        let touchPanActive = false;
+        let touchLastX = 0;
+        let touchLastY = 0;
+        let touchMoved = false;
+        let lastTapTs = 0;
+        let lastTapX = 0;
+        let lastTapY = 0;
+
+        const getTouchDist = (t0, t1) => Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+
+        st.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 2) {
+                touchPanActive = false;
+                touchMoved = true;
+                pinchDist0 = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+                pinchScale0 = zState.scale;
+                lastMidX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                lastMidY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+            } else if (e.touches.length === 1) {
+                touchMoved = false;
+                touchLastX = e.touches[0].clientX;
+                touchLastY = e.touches[0].clientY;
+                touchPanActive = zState.scale > 1.01;
+            }
+        }, { passive: true });
+
+        st.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 2) {
+                e.preventDefault();
+                const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+                const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                zState.tx += (midX - lastMidX);
+                zState.ty += (midY - lastMidY);
+                lastMidX = midX;
+                lastMidY = midY;
+                zoomAtClientPoint(midX, midY, pinchScale0 * (dist / pinchDist0), false);
+            } else if (e.touches.length === 1 && touchPanActive) {
+                const dx = e.touches[0].clientX - touchLastX;
+                const dy = e.touches[0].clientY - touchLastY;
+                if (Math.hypot(dx, dy) > 3) touchMoved = true;
+                e.preventDefault();
+                touchLastX = e.touches[0].clientX;
+                touchLastY = e.touches[0].clientY;
+                zState.tx += dx;
+                zState.ty += dy;
+                applyTransform(false);
+            } else if (e.touches.length === 1) {
+                if (Math.hypot(e.touches[0].clientX - touchLastX, e.touches[0].clientY - touchLastY) > 8) {
+                    touchMoved = true;
+                }
+            }
+        }, { passive: false });
+
+        st.addEventListener('touchend', (e) => {
+            if (e.touches.length === 1) {
+                touchLastX = e.touches[0].clientX;
+                touchLastY = e.touches[0].clientY;
+                touchPanActive = zState.scale > 1.01;
+                return;
+            }
+            if (e.touches.length === 0 && !touchMoved && e.changedTouches.length === 1) {
+                const now = Date.now();
+                const cx = e.changedTouches[0].clientX;
+                const cy = e.changedTouches[0].clientY;
+                if (now - lastTapTs < 300 && Math.hypot(cx - lastTapX, cy - lastTapY) < 36) {
+                    lastTapTs = 0;
+                    cycleDoubleTapZoom(cx, cy);
+                } else {
+                    lastTapTs = now;
+                    lastTapX = cx;
+                    lastTapY = cy;
+                }
+            }
+            touchPanActive = false;
+        });
+
+        // Mouse drag pan & double-click (Desktop)
+        let mouseDragging = false;
+        let mouseMoved = false;
+        let mouseLastX = 0;
+        let mouseLastY = 0;
+        st.addEventListener('mousedown', (e) => {
+            if (e.button !== 0 || zState.scale <= 1.01) return;
+            mouseDragging = true;
+            mouseMoved = false;
+            mouseLastX = e.clientX;
+            mouseLastY = e.clientY;
+            st.classList.add('is-grabbing');
+            e.preventDefault();
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!mouseDragging) return;
+            const dx = e.clientX - mouseLastX;
+            const dy = e.clientY - mouseLastY;
+            if (Math.hypot(dx, dy) > 2) mouseMoved = true;
+            mouseLastX = e.clientX;
+            mouseLastY = e.clientY;
+            zState.tx += dx;
+            zState.ty += dy;
+            applyTransform(false);
+        });
+        window.addEventListener('mouseup', () => {
+            if (mouseDragging) {
+                mouseDragging = false;
+                st.classList.remove('is-grabbing');
+            }
+        });
+        st.addEventListener('dblclick', (e) => {
+            if ('ontouchstart' in window) return;
+            cycleDoubleTapZoom(e.clientX, e.clientY);
+        });
+        st.addEventListener('click', (e) => {
+            if (e.target === st && zState.scale <= 1.01 && !mouseMoved) zoomDlg.close();
+        });
+
         zoomDlg.querySelector('#pa-z-close').addEventListener('click', () => zoomDlg.close());
         zoomDlg.addEventListener('click', (e) => { if (e.target === zoomDlg) zoomDlg.close(); });
     }
-    zoomDlg.querySelector('#pa-z-stage').classList.remove('pa-2x');
-    zoomDlg.querySelector('#pa-z-toggle').textContent = '2x Зум';
+    const zSt = zoomDlg._paZoomState;
+    if (zSt) {
+        zSt.scale = 1;
+        zSt.tx = 0;
+        zSt.ty = 0;
+    }
     zoomDlg.querySelector('#pa-z-title').textContent = title;
-    zoomDlg.querySelector('#pa-z-img').src = url;
+    const zImg = zoomDlg.querySelector('#pa-z-img');
+    zImg.src = url;
+    if (typeof zoomDlg._paApplyZoom === 'function') zoomDlg._paApplyZoom(false);
     if (!zoomDlg.open) zoomDlg.showModal();
 }
 
@@ -712,18 +953,22 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
     rerenderMessageHost(mesId);
 
     const allowChars = group.allowCharacters !== false;
-    const forceTextless = Boolean(group.isTextless || group.isArtPlusStory || group.kind === 'scene');
+    const isOffPlotGroup = group.sceneScope === 'off_plot';
+    const feedbackAsksText = /(?:стать|энциклопед|сводк|текст\s+читал|надпис|заголов|инфографик|цитат|анкет|карточк|article|encycloped|readable\s+text|infographic|caption|lettering)/i.test(String(userFeedback || ''));
+    const forceTextless = feedbackAsksText ? false : Boolean(group.isTextless || group.isArtPlusStory);
 
     try {
         const effectiveTransport = cfg.transportMode === 'json_schema' ? 'json_schema' : 'prefill_user_msg';
-        const { hideUserDef, hideCharOnlyDef, hideScenarioDef, hideLorebooksDef, effectiveHideDefs } = resolveDataHideFlags(cfg, allowChars);
+        const { hideUserDef, hideCharOnlyDef, hideScenarioDef, hideLorebooksDef } = resolveDataHideFlags(cfg, allowChars);
+        const effHideScen = isOffPlotGroup || hideScenarioDef;
+        const effHideAllDefs = hideUserDef && hideCharOnlyDef && effHideScen;
         const { sceneText } = collectHonestSceneContext(mesId, {
-            messageCount: cfg.messageCount,
+            messageCount: isOffPlotGroup ? 0 : normalizeMessageCountSetting(cfg.messageCount),
             transportMode: effectiveTransport,
-            hideCharDefinitions: effectiveHideDefs,
+            hideCharDefinitions: effHideAllDefs,
             hideUserDef,
             hideCharOnlyDef,
-            hideScenarioDef,
+            hideScenarioDef: effHideScen,
         });
         const task = buildRefineSingleSlotPromptTask({
             currentPrompt: slot.prompt || '',
@@ -749,11 +994,11 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
                 transportMode: effectiveTransport,
                 reasoningEffortOverride: cfg.reasoningEffort || 'auto',
                 stripActiveCharFromPreset: false,
-                hideCharDefinitions: effectiveHideDefs,
+                hideCharDefinitions: effHideAllDefs,
                 hideWorldInfo: hideLorebooksDef,
                 hideUserDef,
                 hideCharOnlyDef,
-                hideScenarioDef,
+                hideScenarioDef: effHideScen,
                 stream: false,
                 signal: abortCtrl.signal,
             });
@@ -836,9 +1081,10 @@ async function generateSingleSlotInGroup(
 
     try {
         await ensureLiveSillyImagesBridge();
+        const isPromptFirstStyle = cfg.styleOrder === 'prompt_first';
         const extraCustomStyle = String(cfg.customStyleText || '').trim();
         const promptForEngine = extraCustomStyle
-            ? `${extraCustomStyle}\n\n${slot.prompt}`
+            ? (isPromptFirstStyle ? `${slot.prompt}\n\n${extraCustomStyle}` : `${extraCustomStyle}\n\n${slot.prompt}`)
             : slot.prompt;
 
         const matchCtx = !allowChars ? '' : (liveFullMatchText || slot.matchContext || group.characterName || '');
@@ -865,7 +1111,8 @@ async function generateSingleSlotInGroup(
             imageSource: cfg.imageSource || 'auto',
             imageProfileId: cfg.imageProfileId || '',
             imageStyleId: cfg.imageStyleId || '',
-            styleWrapMode: 'sillyimages_tag',
+            styleWrapMode: isPromptFirstStyle ? 'suffix' : 'sillyimages_tag',
+            stSdPromptOrder: isPromptFirstStyle ? 'character_first' : 'style_first',
             imageNegativeId: cfg.imageNegativeId || '',
             imageCustomNegative: cfg.imageCustomNegative || '',
             stSdCustomStyle: cfg.stSdCustomStyle || cfg.customStyleText || '',
@@ -912,9 +1159,11 @@ async function generateSingleSlotInGroup(
         }
 
         await saveChatIfSameSession(startMeta.chatId);
-        await syncAlbumAndChatGroup(groupId, (g) => {
-            g.images = sanitizeGroupRecordForSettingsDiet(group).images;
-        }, startMeta.chatId);
+        const hitAlb = (root.albumIndex || []).find((g) => g.id === groupId);
+        if (hitAlb) {
+            hitAlb.images = sanitizeGroupRecordForSettingsDiet(group).images;
+            saveRootConfig();
+        }
     } catch (err) {
         if (!abortCtrl.signal.aborted) {
             slot.error = String(err?.message || err || 'Ошибка рендера арта');
@@ -941,6 +1190,7 @@ async function runSceneGeneration({
     sceneScope = 'from_scene',
     withStoryCaption = undefined,
     conceptTextModeOverride = undefined,
+    aspectRatioOverride = undefined,
     messageCountOverride = undefined,
     refinement = '',
 }) {
@@ -985,8 +1235,10 @@ async function runSceneGeneration({
         rerenderMessageHost(mesId);
     };
 
-    const targetCount = Math.max(1, Math.min(4, Number(root.artCount) || 1));
-    const effectiveMsgCount = messageCountOverride !== undefined ? messageCountOverride : cfg.messageCount;
+    const targetCount = Math.max(1, Math.min(12, Number(root.artCount) || 1));
+    const isOffPlotScope = sceneScope === 'off_plot';
+    const rawMsgCount = messageCountOverride !== undefined ? messageCountOverride : (isOffPlotScope ? 0 : cfg.messageCount);
+    const effectiveMsgCount = normalizeMessageCountSetting(rawMsgCount);
 
     try {
         await ensureLiveSillyImagesBridge();
@@ -1005,7 +1257,7 @@ async function runSceneGeneration({
         const effectiveTransport = cfg.transportMode === 'json_schema' ? 'json_schema' : 'prefill_user_msg';
         const hideUserDef = !effectiveAllowChars || cfg.sendUserDef === false;
         const hideCharOnlyDef = !effectiveAllowChars || cfg.sendCharDef === false;
-        const hideScenarioDef = cfg.sendScenarioDef === false;
+        const hideScenarioDef = isOffPlotScope || cfg.sendScenarioDef === false;
         const hideLorebooksDef = cfg.sendLorebooksDef === false;
         const effectiveHideDefs = hideUserDef && hideCharOnlyDef && hideScenarioDef;
 
@@ -1021,14 +1273,17 @@ async function runSceneGeneration({
         const activeRefPrompts = getActiveRefiningPromptTexts(root);
         setStep(
             'Шаг 1/2 · Сборка арт-промпта',
-            `ИИ читает контекст (${messagesIncluded} сообщ.) и выстраивает сцену...`,
+            isOffPlotScope
+                ? `Режим «Вне сюжета» (контекст чата: ${messagesIncluded} сообщ.) · ИИ строит сцену...`
+                : `ИИ читает контекст (${messagesIncluded} сообщ.) и выстраивает сцену...`,
             'llm',
         );
 
         const isComicRun = actionKind === 'comic' || customButton?.buttonType === 'comic';
         const isConceptRun = ['character', 'item', 'location', 'map'].includes(actionKind) || customButton?.buttonType === 'concept';
+        const isSpecialBtnRun = Boolean(customButton && customButton.buttonType === 'special');
         const effectiveConceptTextMode = conceptTextModeOverride || cfg.conceptTextMode || 'none';
-        const autoPrevChatArt = (isComicRun && cfg.comicAutoContinuity !== false)
+        const autoPrevChatArt = (!isOffPlotScope && isComicRun && cfg.comicAutoContinuity !== false)
             ? findLatestChatArtForComicContinuity(mesId, root)
             : null;
 
@@ -1038,7 +1293,7 @@ async function runSceneGeneration({
 
         const aspectInfoForAi = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
         const aiAllowedRatios = getRandomAspectPoolForSupported(aspectInfoForAi.supportedIds);
-        const rawReqAspect = cfg.imageAspectRatio || 'ai_auto';
+        const rawReqAspect = aspectRatioOverride || cfg.imageAspectRatio || 'ai_auto';
         const requestedAspectRatio = (rawReqAspect === 'ai_auto' || rawReqAspect === 'native')
             ? rawReqAspect
             : coerceAspectToSupported(rawReqAspect, aspectInfoForAi.supportedIds);
@@ -1059,6 +1314,8 @@ async function runSceneGeneration({
             customOnArtLanguage: cfg.customOnArtLanguage || '',
             conceptDensity: cfg.conceptDensity || 'max_almanac',
             conceptTextMode: effectiveConceptTextMode,
+            conceptNumbering: cfg.conceptNumbering || 'auto',
+            conceptBlockCount: Number(cfg.conceptBlockCount) || 0,
             conceptCustomNote: cfg.conceptCustomNote || '',
             comicPreset: cfg.comicPreset || 'auto',
             comicDelivery: cfg.comicDelivery || 'single_page',
@@ -1136,13 +1393,20 @@ async function runSceneGeneration({
             kind: customButton ? `custom:${customButton.id}` : actionKind,
             allowCharacters: effectiveAllowChars,
             isComic: isComicRun,
-            isTextless: Boolean(
-                (isComicRun && cfg.comicDelivery === 'art_plus_story')
-                || actionKind === 'scene'
-                || customButton?.buttonType === 'scene'
-                || (isConceptRun && effectiveConceptTextMode === 'none')
-                || cfg.onArtLanguage === 'none'
-            ),
+            isTextless: (() => {
+                const refAsksText = /(?:стать|энциклопед|сводк|текст\s+читал|надпис|заголов|инфографик|цитат|анкет|карточк|article|encycloped|readable\s+text|infographic|caption|lettering)/i.test(String(refinement || ''));
+                if (cfg.onArtLanguage === 'none') return true;
+                if (isComicRun && cfg.comicDelivery === 'art_plus_story') return true;
+                if (refAsksText) return false;
+                if (actionKind === 'scene' || actionKind === 'portrait' || customButton?.buttonType === 'scene') return true;
+                if (isConceptRun || isSpecialBtnRun) {
+                    if (effectiveConceptTextMode === 'with_text') return false;
+                    if (customButton?.conceptTextMode === 'with_text') return false;
+                    if (isSpecialBtnRun && customButton?.conceptTextMode !== 'none' && customButtonHasTextLayout(customButton) && conceptTextModeOverride !== 'none') return false;
+                    return isConceptRun ? (effectiveConceptTextMode === 'none') : (conceptTextModeOverride === 'none' || customButton?.conceptTextMode === 'none');
+                }
+                return false;
+            })(),
             isArtPlusStory: Boolean(task.isArtPlusStory),
             autoPrevChatArt,
             sceneScope,
@@ -1334,11 +1598,13 @@ function mountSingleBotMessage(mesEl) {
         block.appendChild(host);
     }
     host.setAttribute('data-theme', root.theme || 'dore');
+    const safeArrowOp = Number.isFinite(Number(root.arrowOpacity)) ? Math.max(0, Math.min(100, Number(root.arrowOpacity))) : 45;
+    host.style.setProperty('--pa-arrow-opacity', (safeArrowOp / 100).toFixed(2));
 
     const isPopOpen = runtime.openPopoverMesId === mesId;
     const pending = (runtime.pendingAction && runtime.pendingAction.mesId === mesId) ? runtime.pendingAction : null;
-    const curCount = Math.max(1, Math.min(4, Number(root.artCount) || 1));
-    const curMsgCnt = pending && pending.messageCount !== undefined ? Number(pending.messageCount) : Number(cfg.messageCount ?? 5);
+    const curCount = Math.max(1, Math.min(12, Number(root.artCount) || 1));
+    const curMsgCnt = normalizeMessageCountSetting(pending && pending.messageCount !== undefined ? pending.messageCount : (cfg.messageCount ?? 5));
 
     const visibleRefs = getVisibleRefiningPrompts(root);
     const activeRefCount = visibleRefs.filter((rp) => isRefiningPromptActive(rp)).length;
@@ -1358,30 +1624,69 @@ function mountSingleBotMessage(mesEl) {
         ${isPopOpen ? `
             <div class="pa-popover">
                 <div class="pa-pop-top" style="flex-wrap:wrap;gap:8px">
-                    <select class="pa-wand-style-sel" data-pa-pop-abpreset="1" title="Активный пресет настроек Pocket Artbook" style="max-width:195px">
+                    <select class="pa-wand-style-sel" data-pa-pop-abpreset="1" title="Активный пресет настроек Pocket Artbook" style="flex:1 1 130px;min-width:115px;max-width:175px">
                         <option value="__chat__" ${(getActiveProfile(root).mode === 'chat') ? 'selected' : ''}>Настройки: Только этот чат</option>
                         ${root.presets.map((pr) => `
                             <option value="${esc(pr.id)}" ${(getActiveProfile(root).mode !== 'chat' && root.activePresetId === pr.id) ? 'selected' : ''}>Пресет: ${esc(pr.name)}</option>
                         `).join('')}
                     </select>
-                    <div style="display:inline-flex;align-items:center;gap:6px;margin-left:auto">
-                        <span class="pa-pop-lbl">Шт.:</span>
+                    <div style="display:inline-flex;align-items:center;gap:4px;margin-left:auto">
+                        <span class="pa-pop-lbl">Фото:</span>
                         <div class="pa-count-bar">
                             ${[1, 2, 3, 4].map((n) => `
                                 <button type="button" class="pa-count-btn ${curCount === n ? 'pa-on' : ''}" data-pa="set-cnt" data-cnt="${n}">${n}</button>
                             `).join('')}
                         </div>
+                        <input type="number" min="1" max="12" class="ps-in" data-pa-custom-artcnt="1" value="${curCount > 4 ? curCount : ''}" placeholder="1-12" title="Свое количество фото (1-12)" style="width:46px !important;height:26px !important;padding:0 4px !important;font-size:11.3px !important;text-align:center" />
                     </div>
                 </div>
 
                 ${!pending ? buildCategorizedPopoverSectionsHtml(root) : `
                     <div class="pa-refine-box">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                            <strong style="font-size:15px;color:var(--ps-accent)">${esc(pending.label)} · ${curCount} шт.</strong>
+                            <strong style="font-size:15px;color:var(--ps-accent)">${esc(pending.label)} · ${curCount} фото</strong>
                             <button type="button" class="pa-mini-btn" data-pa="back-grid">${ICONS.left}<span>Назад</span></button>
                         </div>
 
-                        <textarea class="pa-idea-ta" id="pa-ref-ta-${mesId}" placeholder="${pending.kind === 'idea' ? 'Напиши свою идею для арта...' : 'Уточнение от себя (необязательно — все настройки уже взяты из твоего пресета)...'}">${esc(pending.refinement || '')}</textarea>
+                        <div style="display:flex;flex-direction:column;gap:6px;width:100%">
+                            <div class="ps-seg ps-seg-2" style="width:100%">
+                                <button type="button" class="ps-seg-btn ${pending.charsMode !== 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="auto">С героями (Авто)</button>
+                                <button type="button" class="ps-seg-btn ${pending.charsMode === 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="no">Без людей (пейзаж / предмет)</button>
+                            </div>
+                            <div class="ps-seg ps-seg-3" style="width:100%">
+                                <button type="button" class="ps-seg-btn ${(pending.sceneScope !== 'new_scene' && pending.sceneScope !== 'off_plot') ? 'ps-on' : ''}" data-pa="set-scope" data-sc="from_scene">Из сцены</button>
+                                <button type="button" class="ps-seg-btn ${pending.sceneScope === 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="new_scene">Развитие сюжета</button>
+                                <button type="button" class="ps-seg-btn ${pending.sceneScope === 'off_plot' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="off_plot">Вне сюжета</button>
+                            </div>
+                        </div>
+
+                        ${(() => {
+                            const isConceptOrSpecialPending = ['character', 'item', 'location', 'map'].includes(pending.kind)
+                                || (pending.customBtnId && ['concept', 'special'].includes(root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType || 'special'));
+                            if (!isConceptOrSpecialPending) return '';
+                            const curNumMode = cfg.conceptNumbering || 'auto';
+                            const curBlkCnt = Math.max(0, Math.min(80, Math.round(Number(cfg.conceptBlockCount) || 0)));
+                            return `
+                                <div style="display:flex;flex-direction:column;gap:6px;width:100%">
+                                    <div class="ps-seg ps-seg-3" style="width:100%">
+                                        <button type="button" class="ps-seg-btn ${curNumMode === 'auto' ? 'ps-on' : ''}" data-pa="set-pop-cnum" data-val="auto">Нумерация: Авто</button>
+                                        <button type="button" class="ps-seg-btn ${curNumMode === 'no_numbers' ? 'ps-on' : ''}" data-pa="set-pop-cnum" data-val="no_numbers">Без нумерации</button>
+                                        <button type="button" class="ps-seg-btn ${curNumMode === 'numbered' ? 'ps-on' : ''}" data-pa="set-pop-cnum" data-val="numbered">С нумерацией</button>
+                                    </div>
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
+                                        <span class="pa-pop-lbl">Блоков:</span>
+                                        <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
+                                            ${[0, 6, 12, 20, 30].map((n) => `
+                                                <button type="button" class="pa-count-btn ${curBlkCnt === n ? 'pa-on' : ''}" data-pa="set-pop-cblk" data-n="${n}">${n === 0 ? 'Авто' : n}</button>
+                                            `).join('')}
+                                            <input type="number" min="1" max="80" class="ps-in" data-pa-custom-cblk="1" value="${curBlkCnt > 0 ? curBlkCnt : ''}" placeholder="1-80" title="Желаемое число блоков на листе (1-80)" style="width:54px !important;height:26px !important;padding:0 5px !important;font-size:11.5px !important;text-align:center" />
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        })()}
+
+                        <textarea class="pa-idea-ta" id="pa-ref-ta-${mesId}" placeholder="${pending.kind === 'idea' ? 'Напиши свою идею для арта...' : (pending.sceneScope === 'off_plot' ? 'Опиши внесюжетную задумку (необязательно — в Доп. настройках ниже можно выбрать сообщения чата для контекста)...' : 'Уточнение от себя (необязательно — можно сразу нажать Нарисовать)...')}">${esc(pending.refinement || '')}</textarea>
 
                         <button type="button" class="pa-go-btn" data-pa="confirm-run">
                             ${ICONS.spark}<span>Нарисовать</span>
@@ -1389,14 +1694,10 @@ function mountSingleBotMessage(mesEl) {
 
                         <details class="pa-mini-addon" ${runtime.addonOpenMesId === mesId ? 'open' : ''}>
                             <summary>
-                                <span>Разово изменить параметры (стиль, формат, герои, сюжет)</span>
+                                <span>Доп. настройки (стиль, формат, чат, уточнялки)</span>
                                 <span class="pa-addon-dot">${activeRefCount > 0 ? `уточнялок: ${activeRefCount}` : ''}</span>
                             </summary>
                             <div class="pa-mini-addon-body" style="display:flex;flex-direction:column;gap:8px">
-                                <div class="ps-seg ps-seg-2" style="width:100%">
-                                    <button type="button" class="ps-seg-btn ${pending.charsMode !== 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="auto">С героями (Авто)</button>
-                                    <button type="button" class="ps-seg-btn ${pending.charsMode === 'no' ? 'ps-on' : ''}" data-pa="set-pop-chars" data-cm="no">Без людей (пейзаж / предмет)</button>
-                                </div>
 
                                 ${(() => {
                                     const useNativeSdPop = isNativeStSdActive(cfg.imageSource || 'auto');
@@ -1405,7 +1706,7 @@ function mountSingleBotMessage(mesEl) {
                                     const popProfiles = Array.isArray(popBucket?.profiles) ? popBucket.profiles : [];
                                     const validProfId = (cfg.imageProfileId && popProfiles.some((p) => p.id === cfg.imageProfileId)) ? cfg.imageProfileId : '';
                                     const popAspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', validProfId);
-                                    const rawAsp = cfg.imageAspectRatio || 'ai_auto';
+                                    const rawAsp = pending.aspectRatio || cfg.imageAspectRatio || 'ai_auto';
                                     const curAsp = (rawAsp === 'ai_auto' || rawAsp === 'native')
                                         ? rawAsp
                                         : coerceAspectToSupported(rawAsp, popAspectInfo.supportedIds);
@@ -1457,14 +1758,16 @@ function mountSingleBotMessage(mesEl) {
                                             `).join('')}
                                         </select>
                                     </div>
-                                ` : (['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'concept')) ? `
+                                ` : (['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && ['concept', 'special'].includes(root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType || 'special'))) ? `
                                     <div style="display:flex;flex-direction:column;gap:8px;width:100%">
-                                        <select class="ps-select" data-pa-concept-density="1">
-                                            <option value="auto" ${cfg.conceptDensity === 'auto' ? 'selected' : ''}>Авто (для своих кнопок)</option>
-                                            <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Богатая мозаика</option>
-                                            <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Средний лист</option>
-                                            <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Крупный фокус</option>
-                                        </select>
+                                        ${(!pending.customBtnId || root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType === 'concept') ? `
+                                            <select class="ps-select" data-pa-concept-density="1">
+                                                <option value="auto" ${cfg.conceptDensity === 'auto' ? 'selected' : ''}>Масштаб: По макету кнопки (Авто)</option>
+                                                <option value="max_almanac" ${(cfg.conceptDensity || 'max_almanac') === 'max_almanac' ? 'selected' : ''}>Масштаб: Богатый лист (максимум деталей)</option>
+                                                <option value="balanced" ${cfg.conceptDensity === 'balanced' ? 'selected' : ''}>Масштаб: Средний лист (баланс)</option>
+                                                <option value="focused" ${cfg.conceptDensity === 'focused' ? 'selected' : ''}>Масштаб: Крупный фокус (1-2 плана)</option>
+                                            </select>
+                                        ` : ''}
                                         <div class="ps-seg ps-seg-2">
                                             ${CONCEPT_TEXT_MODE_OPTIONS.map((ct) => `
                                                 <button type="button" class="ps-seg-btn ${(pending.conceptTextMode || cfg.conceptTextMode || 'none') === ct.id ? 'ps-on' : ''}" data-pa="set-pop-ctxt" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
@@ -1473,20 +1776,20 @@ function mountSingleBotMessage(mesEl) {
                                     </div>
                                 ` : ''}
 
-                                <div class="ps-seg ps-seg-2" style="width:100%">
-                                    <button type="button" class="ps-seg-btn ${pending.sceneScope !== 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="from_scene">Из текущей сцены</button>
-                                    <button type="button" class="ps-seg-btn ${pending.sceneScope === 'new_scene' ? 'ps-on' : ''}" data-pa="set-scope" data-sc="new_scene">Развитие сюжета</button>
-                                </div>
-
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
-                                    <span class="pa-pop-lbl">Сообщений чата:</span>
+                                    <span class="pa-pop-lbl">Сообщений чата${pending.sceneScope === 'off_plot' ? ' (контекст)' : ''}:</span>
                                     <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
-                                        ${[1, 3, 5, 10, 0].map((n) => `
-                                            <button type="button" class="pa-count-btn ${curMsgCnt === n ? 'pa-on' : ''}" data-pa="set-pop-mcnt" data-n="${n}">${n === 0 ? 'Все' : n}</button>
+                                        ${[0, 1, 3, 5, 10, 'all'].map((n) => `
+                                            <button type="button" class="pa-count-btn ${curMsgCnt === n ? 'pa-on' : ''}" data-pa="set-pop-mcnt" data-n="${n}">${n === 'all' ? 'Все' : n}</button>
                                         `).join('')}
-                                        <input type="number" min="1" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="Свое" style="width:58px !important;height:26px !important;padding:0 6px !important;font-size:11.6px !important;text-align:center" />
+                                        <input type="number" min="0" max="500" class="ps-in" data-pa-custom-mcnt="1" value="${typeof curMsgCnt === 'number' ? curMsgCnt : ''}" placeholder="0-500" style="width:58px !important;height:26px !important;padding:0 6px !important;font-size:11.6px !important;text-align:center" />
                                     </div>
                                 </div>
+                                ${pending.sceneScope === 'off_plot' ? `
+                                    <div class="ps-sub" style="padding:5px 8px;border-radius:7px;border:1px solid var(--ps-line-strong);background:var(--ps-field);font-size:11.4px">
+                                        «Вне сюжета» не меняет историю РП. Оставь <strong>0</strong> (только анкеты героев) или выбери сообщения чата выше чисто для контекста.
+                                    </div>
+                                ` : ''}
 
                                 <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;width:100%">
                                     ${visibleRefs.map((rp) => {
@@ -1500,8 +1803,27 @@ function mountSingleBotMessage(mesEl) {
                                     }).join('')}
                                     <button type="button" class="pa-mini-btn" data-pa="open-ref-manager">${ICONS.pen}<span>Промпты уточнения</span></button>
                                 </div>
+                                <details class="pa-mini-addon" style="margin-top:2px">
+                                    <summary><span>Что такое промпт уточнения и чем отличается от стилизации?</span></summary>
+                                    <div class="pa-mini-addon-body ps-sub" style="line-height:1.45">
+                                        <strong>Промпт уточнения</strong> — это постоянные правила режиссуры для Текстового ИИ (высший приоритет): ракурс, свет, эпоха, атмосфера, подача или цензура. Они идут строго в Текстового ИИ и мягко перебивают стандартные привычки Артбука.<br/>
+                                        <strong>Стилизация</strong> (выше в списке) отвечает за саму технику рисования в генераторе картинок (кисти, аниме, масло, комикс).
+                                    </div>
+                                </details>
                             </div>
-                        </details>                    </div>
+                        </details>
+
+                        ${(['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && ['concept', 'special'].includes(root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType || 'special'))) ? `
+                            <details class="pa-mini-addon">
+                                <summary><span style="display:inline-flex;align-items:center;gap:6px"><strong style="color:var(--ps-accent)">[?]</strong><span>Как заполнить концепт-арт</span></span></summary>
+                                <div class="pa-mini-addon-body ps-sub" style="line-height:1.48;display:flex;flex-direction:column;gap:5px">
+                                    <div><strong>Писать уточнение необязательно!</strong> Вы можете оставить поле пустым и сразу нажать «Нарисовать» — ИИ сам соберет лист по вашей кнопке, пресету и контексту.</div>
+                                    <div>Если вы задали число блоков и хотите направить ИИ, уточните в поле парой слов, <em>что именно</em> в них показать — например: <em>«15 разных смысловых карточек, сценок и фактов о герое»</em> или <em>«витрина из 25 отдельных предметов гардероба и оружия»</em>, чтобы ИИ не перепутал секции вёрстки с вещами.</div>
+                                    <div>Вы можете запросить вообще всё, что захотите — написанное выше это лишь пример.</div>
+                                </div>
+                            </details>
+                        ` : ''}
+                    </div>
                 `}
             </div>
         ` : ''}
@@ -1576,13 +1898,16 @@ function mountSingleBotMessage(mesEl) {
 
                         const storyCapHtml = visibleStoryUnderArt ? `
                             <div class="pa-frame-story-cap">
-                                ${activeGroup.sceneScope === 'new_scene' ? '<span class="pa-scope-tag">Развитие сюжета</span>' : ''}
+                                ${activeGroup.sceneScope === 'new_scene' ? '<span class="pa-scope-tag">Развитие сюжета</span>' : (activeGroup.sceneScope === 'off_plot' ? '<span class="pa-scope-tag">Вне сюжета</span>' : '')}
                                 ${(im.caption && im.caption !== activeGroup.title) ? `<span class="pa-frame-story-head">${esc(im.caption)}</span>` : ''}
                                 <div class="pa-frame-story-body">${esc(visibleStoryUnderArt)}</div>
                             </div>
                         ` : '';
 
+                        const isBatchRunningThisGroup = Boolean(busy && busy.creatingGroupId && busy.creatingGroupId === activeGroup.id);
                         if (slotBusy) {
+                            // Never render a second duplicate progress bar while the top batch status card is already running for this group!
+                            if (isBatchRunningThisGroup) return '';
                             const slotSt = runtime.slotStatusByKey.get(slotKey);
                             return `<div class="pa-slot-wrap">${renderNexusStyleStatusCard({
                                 stage: slotSt?.stage || `Обновляем кадр #${sIdx + 1}`,
@@ -1594,6 +1919,9 @@ function mountSingleBotMessage(mesEl) {
                                 stopAction: 'abort-slot',
                                 sIdx,
                             })}</div>`;
+                        }
+                        if (!im.url && !im.error && isBatchRunningThisGroup) {
+                            return '';
                         }
                         if (im.error || !im.url) {
                             return `
@@ -1629,25 +1957,31 @@ function mountSingleBotMessage(mesEl) {
                             <div class="pa-slot-wrap">
                                 <div class="pa-book-media">
                                     <img src="${esc(im.url)}" data-pa-zoom="${esc(im.url)}" data-pa-ztitle="${esc(im.caption || activeGroup.title)}" alt="${esc(im.caption || '')}" loading="lazy" />
+                                    ${(groups.length > 1 && safeArrowOp > 0) ? `
+                                        <button type="button" class="pa-art-side-arrow pa-side-prev" data-pa="prev-grp" title="Предыдущий арт (${activeIdx + 1} из ${groups.length})">${ICONS.left}</button>
+                                        <button type="button" class="pa-art-side-arrow pa-side-next" data-pa="next-grp" title="Следующий арт (${activeIdx + 1} из ${groups.length})">${ICONS.right}</button>
+                                    ` : ''}
                                 </div>
                                 ${storyCapHtml}
-                                <button type="button" class="pa-art-spoiler-bar ${menuOpen ? 'pa-on' : ''}" data-pa="toggle-slot-menu" data-sidx="${sIdx}">
-                                    <span class="pa-art-spoiler-title">${esc(activeGroup.title || 'Иллюстрация')}${groups.length > 1 ? ` (${activeIdx + 1}/${groups.length})` : ''}${totalImgs > 1 ? ` · Кадр ${sIdx + 1}/${totalImgs}` : ''}</span>
-                                    <span class="pa-art-spoiler-right">
-                                        ${(photoSentToBot || storySentToBot) ? `<span class="pa-art-spoiler-eye" title="Видно ролевому Боту">${ICONS.eye}</span>` : ''}
-                                        <span>Настройки</span>
-                                        ${menuOpen ? ICONS.chevUp : ICONS.chevDown}
-                                    </span>
-                                </button>
+                                <div class="pa-art-spoiler-bar ${menuOpen ? 'pa-on' : ''}">
+                                    <button type="button" class="pa-art-spoiler-toggle" data-pa="toggle-slot-menu" data-sidx="${sIdx}">
+                                        <span class="pa-art-spoiler-title">${groups.length > 1 ? `<span class="pa-pager-lbl">Арт ${activeIdx + 1} из ${groups.length}</span> · ` : ''}${esc(activeGroup.title || 'Иллюстрация')}${totalImgs > 1 ? ` · Кадр ${sIdx + 1}/${totalImgs}` : ''}</span>
+                                        <span class="pa-art-spoiler-right">
+                                            ${(photoSentToBot || storySentToBot) ? `<span class="pa-art-spoiler-eye" title="Видно ролевому Боту">${ICONS.eye}</span>` : ''}
+                                            <span>Настройки</span>
+                                            ${menuOpen ? ICONS.chevUp : ICONS.chevDown}
+                                        </span>
+                                    </button>
+                                </div>
                                 ${menuOpen ? `
                                     <div class="pa-book-drawer">
                                         <div class="pa-book-drawer-head">
-                                            <div class="pa-drawer-pager">
+                                            <div class="pa-drawer-pager" style="min-width:0;flex:1">
                                                 ${groups.length > 1 ? `
-                                                    <button type="button" class="pa-mini-btn pa-sq-btn" data-pa="prev-grp" title="Предыдущий вариант">${ICONS.left}</button>
-                                                    <span class="pa-pager-lbl">Вариант ${activeIdx + 1} из ${groups.length}</span>
-                                                    <button type="button" class="pa-mini-btn pa-sq-btn" data-pa="next-grp" title="Следующий вариант">${ICONS.right}</button>
-                                                ` : `<span class="ps-sub">Настройки рисунка</span>`}
+                                                    <button type="button" class="pa-mini-btn pa-sq-btn" data-pa="prev-grp" title="Предыдущий арт">${ICONS.left}</button>
+                                                    <span class="pa-pager-lbl">Арт ${activeIdx + 1} из ${groups.length}</span>
+                                                    <button type="button" class="pa-mini-btn pa-sq-btn" data-pa="next-grp" title="Следующий арт">${ICONS.right}</button>
+                                                ` : `<span class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(activeGroup.title || 'Иллюстрация')}</span>`}
                                             </div>
                                             <div style="display:inline-flex;gap:6px;flex-shrink:0;align-items:center">
                                                 <button type="button" class="pa-mini-btn" style="height:30px" data-pa="open-album">Альбом</button>
@@ -1726,18 +2060,52 @@ function mountSingleBotMessage(mesEl) {
     const refTa = host.querySelector(`#pa-ref-ta-${mesId}`);
     if (refTa && pending) refTa.addEventListener('input', () => { pending.refinement = refTa.value; saveRefinementDraft(mesId, refTa.value); });
 
+    const customArtCntIn = host.querySelector('[data-pa-custom-artcnt]');
+    if (customArtCntIn) {
+        customArtCntIn.addEventListener('click', (e) => e.stopPropagation());
+        customArtCntIn.addEventListener('input', () => {
+            const raw = String(customArtCntIn.value || '').trim();
+            if (!raw) return;
+            const v = Number(raw);
+            if (Number.isFinite(v) && v >= 1) {
+                const clamped = Math.max(1, Math.min(12, Math.round(v)));
+                root.artCount = clamped;
+                saveRootConfig();
+                host.querySelectorAll('[data-pa="set-cnt"]').forEach((b) => {
+                    b.classList.toggle('pa-on', Number(b.dataset.cnt) === clamped);
+                });
+                const hdrStrong = host.querySelector('.pa-refine-box strong');
+                if (hdrStrong && pending) hdrStrong.textContent = `${pending.label} · ${clamped} фото`;
+            }
+        });
+    }
+
+    const customCblkIn = host.querySelector('[data-pa-custom-cblk]');
+    if (customCblkIn) {
+        customCblkIn.addEventListener('click', (e) => e.stopPropagation());
+        customCblkIn.addEventListener('input', () => {
+            const raw = String(customCblkIn.value || '').trim();
+            const clamped = raw === '' ? 0 : Math.max(0, Math.min(80, Math.round(Number(raw) || 0)));
+            cfg.conceptBlockCount = clamped;
+            saveRootConfig();
+            host.querySelectorAll('[data-pa="set-pop-cblk"]').forEach((b) => {
+                b.classList.toggle('pa-on', Number(b.dataset.n) === clamped);
+            });
+        });
+    }
+
     const customMcntIn = host.querySelector('[data-pa-custom-mcnt]');
     if (customMcntIn && pending) {
         customMcntIn.addEventListener('click', (e) => e.stopPropagation());
         customMcntIn.addEventListener('input', () => {
-            const v = Number(customMcntIn.value);
-            if (Number.isFinite(v) && v >= 1) {
-                const clamped = Math.min(500, Math.round(v));
+            const raw = String(customMcntIn.value || '').trim();
+            if (raw === '') return;
+            const v = Number(raw);
+            if (Number.isFinite(v) && v >= 0) {
+                const clamped = Math.max(0, Math.min(500, Math.round(v)));
                 pending.messageCount = clamped;
-                cfg.messageCount = clamped;
-                saveRootConfig();
                 host.querySelectorAll('[data-pa="set-pop-mcnt"]').forEach((b) => {
-                    b.classList.toggle('pa-on', Number(b.dataset.n) === clamped);
+                    b.classList.toggle('pa-on', b.dataset.n !== 'all' && Number(b.dataset.n) === clamped);
                 });
             }
         });
@@ -1786,7 +2154,13 @@ function mountSingleBotMessage(mesEl) {
         el.addEventListener('change', (e) => { e.stopPropagation(); fn(el.value); });
     };
     bindPopSel('[data-pa-pop-style]', (v) => { cfg.imageStyleId = v; saveRootConfig(); });
-    bindPopSel('[data-pa-pop-aspect]', (v) => { cfg.imageAspectRatio = v; saveRootConfig(); });
+    bindPopSel('[data-pa-pop-aspect]', (v) => {
+        if (pending) {
+            const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
+            if (ta) pending.refinement = ta.value;
+            pending.aspectRatio = v;
+        }
+    });
     host.querySelectorAll('select[data-pa-pin-sel]').forEach((pinSel) => {
         pinSel.addEventListener('click', (e) => e.stopPropagation());
         pinSel.addEventListener('change', async (e) => {
@@ -1847,16 +2221,14 @@ function mountSingleBotMessage(mesEl) {
                 runtime.pendingAction = null;
                 renderAllChatMessages();
             } else if (act === 'set-cnt') {
-                root.artCount = Number(btn.dataset.cnt) || 1;
+                root.artCount = Math.max(1, Math.min(12, Number(btn.dataset.cnt) || 1));
                 saveRootConfig();
                 mountSingleBotMessage(mesEl);
             } else if (act === 'set-pop-mcnt' && pending) {
                 const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
                 if (ta) pending.refinement = ta.value;
-                const nextCnt = Number(btn.dataset.n);
-                pending.messageCount = Number.isFinite(nextCnt) && nextCnt >= 0 ? nextCnt : 5;
-                cfg.messageCount = pending.messageCount;
-                saveRootConfig();
+                const rawN = btn.dataset.n;
+                pending.messageCount = normalizeMessageCountSetting(rawN);
                 mountSingleBotMessage(mesEl);
             } else if (act === 'cat-filter') {
                 runtime.popoverCatFilter = btn.dataset.cid;
@@ -1873,7 +2245,8 @@ function mountSingleBotMessage(mesEl) {
                     charsMode: defaultCharsMode,
                     sceneScope: 'from_scene',
                     conceptTextMode: cfg.conceptTextMode || 'none',
-                    messageCount: cfg.messageCount ?? 5,
+                    aspectRatio: cfg.imageAspectRatio || 'ai_auto',
+                    messageCount: resolveDefaultPlotMessageCount(cfg),
                     refinement: readSavedRefinementDraft(mesId),
                 };
                 mountSingleBotMessage(mesEl);
@@ -1882,6 +2255,13 @@ function mountSingleBotMessage(mesEl) {
                 if (!cb) return;
                 const initScope = cb.defaultScope || 'from_scene';
                 const cbCharsMode = cb.charsMode || (cb.allowCharacters === false ? 'no' : 'auto');
+                const cbInitTextMode = cb.conceptTextMode === 'with_text'
+                    ? 'with_text'
+                    : cb.conceptTextMode === 'none'
+                        ? 'none'
+                        : customButtonHasTextLayout(cb)
+                            ? 'with_text'
+                            : (cfg.conceptTextMode || 'none');
                 runtime.pendingAction = {
                     mesId,
                     kind: 'custom',
@@ -1889,8 +2269,9 @@ function mountSingleBotMessage(mesEl) {
                     label: cb.name,
                     charsMode: cbCharsMode,
                     sceneScope: initScope,
-                    conceptTextMode: cfg.conceptTextMode || 'none',
-                    messageCount: cfg.messageCount ?? 5,
+                    conceptTextMode: cbInitTextMode,
+                    aspectRatio: cfg.imageAspectRatio || 'ai_auto',
+                    messageCount: initScope === 'off_plot' ? 0 : resolveDefaultPlotMessageCount(cfg),
                     refinement: readSavedRefinementDraft(mesId),
                 };
                 mountSingleBotMessage(mesEl);
@@ -1905,7 +2286,26 @@ function mountSingleBotMessage(mesEl) {
             } else if (act === 'set-scope' && pending) {
                 const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
                 if (ta) pending.refinement = ta.value;
-                pending.sceneScope = btn.dataset.sc;
+                const prevScope = pending.sceneScope;
+                const nextScope = btn.dataset.sc;
+                pending.sceneScope = nextScope;
+                if (nextScope === 'off_plot' && prevScope !== 'off_plot') {
+                    pending.messageCount = 0;
+                } else if (nextScope !== 'off_plot' && prevScope === 'off_plot' && pending.messageCount === 0) {
+                    pending.messageCount = resolveDefaultPlotMessageCount(cfg);
+                }
+                mountSingleBotMessage(mesEl);
+            } else if (act === 'set-pop-cnum' && pending) {
+                const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
+                if (ta) pending.refinement = ta.value;
+                cfg.conceptNumbering = btn.dataset.val || 'auto';
+                saveRootConfig();
+                mountSingleBotMessage(mesEl);
+            } else if (act === 'set-pop-cblk' && pending) {
+                const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
+                if (ta) pending.refinement = ta.value;
+                cfg.conceptBlockCount = Math.max(0, Math.min(80, Math.round(Number(btn.dataset.n) || 0)));
+                saveRootConfig();
                 mountSingleBotMessage(mesEl);
             } else if (act === 'set-pop-ctxt' && pending) {
                 const ta = host.querySelector(`#pa-ref-ta-${mesId}`);
@@ -1927,6 +2327,7 @@ function mountSingleBotMessage(mesEl) {
                     allowCharacters: chosenChars,
                     sceneScope: pending.sceneScope || 'from_scene',
                     conceptTextModeOverride: pending.conceptTextMode,
+                    aspectRatioOverride: pending.aspectRatio,
                     messageCountOverride: pending.messageCount,
                     refinement: refTxt,
                 });
@@ -2380,7 +2781,7 @@ function renderSubScreenHtml(root, profInfo) {
 
     if (sub === 'art_memory') {
         const curDefCtx = cfg.defaultContextMode || 'auto';
-        const curMsgCnt = Number(cfg.messageCount ?? 5);
+        const curMsgCnt = normalizeMessageCountSetting(cfg.messageCount ?? 5);
         const uOn = cfg.sendUserDef !== false;
         const cOn = cfg.sendCharDef !== false;
         const sOn = cfg.sendScenarioDef !== false;
@@ -2397,14 +2798,14 @@ function renderSubScreenHtml(root, profInfo) {
                         ${renderHelpBtn(root, 'h_mcnt')}
                     </span>
                 </div>
-                ${renderHelpBox(root, 'h_mcnt', 'Сколько последних сообщений ролевого чата прочитает Текстовый ИИ, чтобы узнать текущую сцену, позу, одежду и обстановку.')}
+                ${renderHelpBox(root, 'h_mcnt', 'Сколько последних сообщений ролевого чата прочитает Текстовый ИИ, чтобы узнать текущую сцену, позу, одежду и обстановку. Значение 0 вообще не отправляет историю чата (только анкеты героев).')}
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                     <div class="ps-chips" style="flex:1">
-                        ${[1, 3, 5, 10, 15, 25, 50, 0].map((n) => `
-                            <button type="button" class="ps-chip ${curMsgCnt === n ? 'ps-on' : ''}" data-ps="set-mcnt" data-n="${n}">${n === 0 ? 'Все' : n}</button>
+                        ${[0, 1, 3, 5, 10, 15, 25, 50, 'all'].map((n) => `
+                            <button type="button" class="ps-chip ${curMsgCnt === n ? 'ps-on' : ''}" data-ps="set-mcnt" data-n="${n}">${n === 'all' ? 'Все' : n}</button>
                         `).join('')}
                     </div>
-                    <input type="number" min="1" max="500" class="ps-in" id="ps-mcnt-custom" value="${curMsgCnt > 0 ? curMsgCnt : ''}" placeholder="1-500" style="width:76px !important" />
+                    <input type="number" min="0" max="500" class="ps-in" id="ps-mcnt-custom" value="${typeof curMsgCnt === 'number' ? curMsgCnt : ''}" placeholder="0-500" style="width:76px !important" />
                 </div>
 
                 <details class="pa-mini-addon" style="margin-top:2px">
@@ -2503,15 +2904,23 @@ function renderSubScreenHtml(root, profInfo) {
                         <option value="__none__" ${cfg.imageStyleId === '__none__' ? 'selected' : ''}>Стиль рисовки: Без стиля</option>
                         ${styles.map((s) => `<option value="${esc(s.id)}" ${cfg.imageStyleId === s.id ? 'selected' : ''}>Стиль рисовки: ${esc(s.name || s.id)}</option>`).join('')}
                     </select>
+                `}
 
-                    ${negatives.length > 0 ? `
+                <div style="display:flex;flex-direction:column;gap:4px">
+                    <span class="ps-sub" style="font-size:11.4px">Порядок отправки стиля и промпта ИИ:</span>
+                    <div class="ps-seg ps-seg-2">
+                        <button type="button" class="ps-seg-btn ${cfg.styleOrder !== 'prompt_first' ? 'ps-on' : ''}" data-ps="set-styleorder" data-val="style_first">Стиль → Промпт ИИ</button>
+                        <button type="button" class="ps-seg-btn ${cfg.styleOrder === 'prompt_first' ? 'ps-on' : ''}" data-ps="set-styleorder" data-val="prompt_first">Промпт ИИ → Стиль</button>
+                    </div>
+                </div>
+
+                ${!usingNativeSd && negatives.length > 0 ? `
                         <select class="ps-select" id="ps-neg-sel">
                             <option value="" ${!cfg.imageNegativeId ? 'selected' : ''}>Негативный промпт: Активный из SillyImages</option>
                             <option value="__none__" ${cfg.imageNegativeId === '__none__' ? 'selected' : ''}>Негативный промпт: Выключен</option>
                             ${negatives.map((np) => `<option value="${esc(np.id)}" ${cfg.imageNegativeId === np.id ? 'selected' : ''}>Негативный промпт: ${esc(np.name || np.id)}</option>`).join('')}
                         </select>
-                    ` : ''}
-                `}
+                ` : ''}
 
                 <select class="ps-select" id="ps-aspect-sel">
                     <option value="ai_auto" ${curAsp === 'ai_auto' ? 'selected' : ''}>Формат кадра: Авто (подбирает ИИ)</option>
@@ -2642,6 +3051,20 @@ function renderSubScreenHtml(root, profInfo) {
                         <button type="button" class="ps-seg-btn ${curCtxt === ct.id ? 'ps-on' : ''}" data-ps="set-ctxtmode" data-val="${esc(ct.id)}">${esc(ct.label)}</button>
                     `).join('')}
                 </div>
+                <div class="ps-seg ps-seg-3">
+                    <button type="button" class="ps-seg-btn ${(cfg.conceptNumbering || 'auto') === 'auto' ? 'ps-on' : ''}" data-ps="set-cnum" data-val="auto">Нумерация: Авто</button>
+                    <button type="button" class="ps-seg-btn ${cfg.conceptNumbering === 'no_numbers' ? 'ps-on' : ''}" data-ps="set-cnum" data-val="no_numbers">Без нумерации</button>
+                    <button type="button" class="ps-seg-btn ${cfg.conceptNumbering === 'numbered' ? 'ps-on' : ''}" data-ps="set-cnum" data-val="numbered">С нумерацией</button>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+                    <span class="ps-sub">Блоков на листе:</span>
+                    <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
+                        ${[0, 6, 12, 20, 30].map((n) => `
+                            <button type="button" class="ps-chip ${(Number(cfg.conceptBlockCount) || 0) === n ? 'ps-on' : ''}" data-ps="set-cblk" data-n="${n}">${n === 0 ? 'Авто' : n}</button>
+                        `).join('')}
+                        <input type="number" min="1" max="80" class="ps-in" id="ps-cblk-custom" value="${(Number(cfg.conceptBlockCount) || 0) > 0 ? Math.round(Number(cfg.conceptBlockCount)) : ''}" placeholder="1-80" style="width:70px !important" />
+                    </div>
+                </div>
                 <textarea class="ps-ta" id="ps-cnote-ta" placeholder="Мои постоянные пожелания к Концепт-артам (необязательно)...">${esc(cfg.conceptCustomNote || '')}</textarea>
             </div>
         `;
@@ -2669,14 +3092,23 @@ function renderSubScreenHtml(root, profInfo) {
                     <button type="button" class="ps-seg-btn ${runtime.btnFormType === 'concept' ? 'ps-on' : ''}" data-ps="cb-type" data-tp="concept">Концепт</button>
                     <button type="button" class="ps-seg-btn ${runtime.btnFormType === 'comic' ? 'ps-on' : ''}" data-ps="cb-type" data-tp="comic">Комикс</button>
                 </div>
+                <div class="ps-sub" style="margin-top:-2px;line-height:1.38">
+                    ${runtime.btnFormType === 'concept'
+                        ? 'Концепт: листы персонажей, анкеты, постеры-коллажи и разборы деталей по категориям.'
+                        : runtime.btnFormType === 'comic'
+                            ? 'Комикс: раскадровка с панелями, действием и пузырями реплик.'
+                            : runtime.btnFormType === 'scene'
+                                ? 'Сцена: один цельный кадр без панелей и рамок.'
+                                : 'Особая: 100% свободный формат — любые сетки, коллажи, карточки, постеры, статьи, энциклопедии, таро или свои задумки по категориям.'}
+                </div>
 
                 ${runtime.btnFormType === 'concept' ? `
                     <select class="ps-select" id="ps-cb-concept-mode">
-                        <option value="auto" ${(runtime.btnFormConceptMode || 'auto') === 'auto' ? 'selected' : ''}>Режим: Авто (строго по промпту этой кнопки)</option>
-                        <option value="max_almanac" ${runtime.btnFormConceptMode === 'max_almanac' ? 'selected' : ''}>Режим: Богатая многокадровая мозаика</option>
-                        <option value="balanced" ${runtime.btnFormConceptMode === 'balanced' ? 'selected' : ''}>Режим: Сбалансированный концепт-лист</option>
-                        <option value="focused" ${runtime.btnFormConceptMode === 'focused' ? 'selected' : ''}>Режим: Лаконичный крупный фокус</option>
-                        <option value="inherit" ${runtime.btnFormConceptMode === 'inherit' ? 'selected' : ''}>Режим: Как в общих настройках пресета</option>
+                        <option value="auto" ${(runtime.btnFormConceptMode || 'auto') === 'auto' ? 'selected' : ''}>Масштаб: По макету кнопки (рекомендуется — крупно и детально)</option>
+                        <option value="max_almanac" ${runtime.btnFormConceptMode === 'max_almanac' ? 'selected' : ''}>Масштаб: Богатый плотный лист (максимум деталей)</option>
+                        <option value="balanced" ${runtime.btnFormConceptMode === 'balanced' ? 'selected' : ''}>Масштаб: Средний лист (баланс)</option>
+                        <option value="focused" ${runtime.btnFormConceptMode === 'focused' ? 'selected' : ''}>Масштаб: Крупный фокус (1-2 крупных плана)</option>
+                        <option value="inherit" ${runtime.btnFormConceptMode === 'inherit' ? 'selected' : ''}>Масштаб: Как в общих настройках пресета</option>
                     </select>
                 ` : runtime.btnFormType === 'comic' ? `
                     <select class="ps-select" id="ps-cb-comic-mode">
@@ -2685,39 +3117,56 @@ function renderSubScreenHtml(root, profInfo) {
                     </select>
                 ` : ''}
 
+                ${(runtime.btnFormType === 'concept' || runtime.btnFormType === 'special') ? `
+                    <div class="ps-seg ps-seg-3">
+                        <button type="button" class="ps-seg-btn ${(runtime.btnFormConceptTextMode || 'auto') === 'auto' ? 'ps-on' : ''}" data-ps="cb-ctxt" data-val="auto">Текст: Авто</button>
+                        <button type="button" class="ps-seg-btn ${runtime.btnFormConceptTextMode === 'with_text' ? 'ps-on' : ''}" data-ps="cb-ctxt" data-val="with_text">С текстом</button>
+                        <button type="button" class="ps-seg-btn ${runtime.btnFormConceptTextMode === 'none' ? 'ps-on' : ''}" data-ps="cb-ctxt" data-val="none">Без текста</button>
+                    </div>
+                ` : ''}
+
                 <div class="ps-seg ps-seg-2">
                     <button type="button" class="ps-seg-btn ${runtime.btnFormAllowChars !== false ? 'ps-on' : ''}" data-ps="cb-chars" data-val="auto">С героями (Авто)</button>
                     <button type="button" class="ps-seg-btn ${runtime.btnFormAllowChars === false ? 'ps-on' : ''}" data-ps="cb-chars" data-val="0">Без людей</button>
                 </div>
 
-                <div class="ps-seg ps-seg-2">
-                    <button type="button" class="ps-seg-btn ${runtime.btnFormScope !== 'new_scene' ? 'ps-on' : ''}" data-ps="cb-scope" data-sc="from_scene">Из текущей сцены</button>
-                    <button type="button" class="ps-seg-btn ${runtime.btnFormScope === 'new_scene' ? 'ps-on' : ''}" data-ps="cb-scope" data-sc="new_scene">Развитие сюжета</button>
+                <div class="ps-seg ps-seg-3">
+                    <button type="button" class="ps-seg-btn ${(runtime.btnFormScope !== 'new_scene' && runtime.btnFormScope !== 'off_plot') ? 'ps-on' : ''}" data-ps="cb-scope" data-sc="from_scene">Из сцены</button>
+                    <button type="button" class="ps-seg-btn ${runtime.btnFormScope === 'new_scene' ? 'ps-on' : ''}" data-ps="cb-scope" data-sc="new_scene">Развитие</button>
+                    <button type="button" class="ps-seg-btn ${runtime.btnFormScope === 'off_plot' ? 'ps-on' : ''}" data-ps="cb-scope" data-sc="off_plot">Вне сюжета</button>
                 </div>
 
-                <textarea class="ps-ta" id="ps-cb-wish" placeholder="Опишите своими словами идею кнопки для ИИ...">${esc(runtime.btnFormWish)}</textarea>
+                <textarea class="ps-ta" id="ps-cb-wish" placeholder="Опишите своими словами идею кнопки (можно оставить пустым, если прикрепили картинку-пример)...">${esc(runtime.btnFormWish)}</textarea>
 
                 <input type="file" id="ps-cb-ref-file" accept="image/*" style="display:none" />
                 ${runtime.btnFormTempRefDataUrl ? `
                     <div class="ps-cb-ref-bar">
                         <div style="display:flex;align-items:center;gap:8px;min-width:0">
                             <div class="ps-ref-thumb"><img src="${esc(runtime.btnFormTempRefDataUrl)}" alt="Ref" /></div>
-                            <div style="font-size:12px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(runtime.btnFormTempRefName || 'Пример макета')}</div>
+                            <div style="min-width:0">
+                                <div style="font-size:12px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(runtime.btnFormTempRefName || 'Пример макета')}</div>
+                                <div class="ps-sub" style="font-size:11px">ИИ разберет оформление на 5-10 категорий (макет, врезки, карточки, декор, свет) на английском.</div>
+                            </div>
                         </div>
                         <button type="button" class="pa-mini-btn" id="ps-cb-ref-clear">Убрать</button>
                     </div>
                 ` : `
                     <button type="button" class="ps-top-btn" id="ps-cb-ref-pick" style="width:100%;min-height:38px;padding:7px 10px">
-                        ${ICONS.clip}<span>Прикрепить картинку-пример (из Pinterest и др.)</span>
+                        ${ICONS.clip}<span>Прикрепить концепт-пример (разбор на 5-10 категорий)</span>
                     </button>
                 `}
 
+                <div class="ps-seg ps-seg-2">
+                    <button type="button" class="ps-seg-btn ${(runtime.btnFormPromptLang || root.aiHelperPromptLang || 'en') !== 'ru' ? 'ps-on' : ''}" data-ps="cb-lang" data-val="en">Промпт: EN (по умолч.)</button>
+                    <button type="button" class="ps-seg-btn ${(runtime.btnFormPromptLang || root.aiHelperPromptLang || 'en') === 'ru' ? 'ps-on' : ''}" data-ps="cb-lang" data-val="ru">Промпт: RU</button>
+                </div>
+
                 <button type="button" class="ps-top-btn ps-on" id="ps-cb-ai-gen" style="width:100%;min-height:38px;padding:7px 10px" ${runtime.btnAiBusy ? 'disabled' : ''}>
                     ${runtime.btnAiBusy ? ICONS.spin : ICONS.spark}
-                    <span>${runtime.btnAiBusy ? 'ИИ пишет промпт кнопки...' : 'Написать промпт кнопки с помощью ИИ'}</span>
+                    <span>${runtime.btnAiBusy ? 'ИИ разбирает концепт и пишет промпт...' : 'Написать промпт кнопки с помощью ИИ'}</span>
                 </button>
                 ${runtime.btnFormError ? `<div class="pa-inline-err"><span>${esc(runtime.btnFormError)}</span></div>` : ''}
-                <textarea class="ps-ta" id="ps-cb-prompt" style="min-height:90px" placeholder="Текст промпта кнопки...">${esc(runtime.btnFormPrompt)}</textarea>
+                <textarea class="ps-ta" id="ps-cb-prompt" style="min-height:150px" placeholder="Готовый английский промпт кнопки (5-10 категорий оформления)...">${esc(runtime.btnFormPrompt)}</textarea>
                 <div style="display:flex;gap:7px">
                     ${runtime.editingBtnId ? `<button type="button" class="ps-top-btn" id="ps-cb-cancel">Отмена</button>` : ''}
                     <button type="button" class="pa-go-btn" id="ps-cb-save" style="flex:1">${ICONS.starFill}<span>Сохранить кнопку</span></button>
@@ -2773,10 +3222,22 @@ function renderSubScreenHtml(root, profInfo) {
             ${backHeader('Промпты уточнения')}
             <div class="ps-card">
                 <div class="ps-card-title">
+                    <span>Что такое промпт уточнения и как он работает</span>
+                </div>
+                <div class="ps-sub" style="line-height:1.5;display:flex;flex-direction:column;gap:6px">
+                    <div><strong>1. Куда он идет:</strong> промпт уточнения отправляется строго <strong>Текстовому ИИ-режиссеру</strong> в самый конец контекста (самому генератору картинок сырой текст правила не уходит — ИИ-режиссер сначала бережно вплетает его требования в готовый английский арт-промпт).</div>
+                    <div><strong>2. Высший приоритет:</strong> включенное правило перебивает любые стандартные привычки Артбука. Можно задать эпоху, свет, запрет на лишние детали, стиль цензуры/прикрытия, читаемость текста или любимые ракурсы.</div>
+                    <div><strong>3. Чем отличается от Стилизации:</strong> «Стиль» из SillyImages задает кисти и визуальную технику картинки (аниме, живопись, комикс), а «Промпт уточнения» управляет режиссурой, содержанием, атмосферой и правилами кадра.</div>
+                    <div><strong>4. Удобное переключение:</strong> правило можно сохранить <strong>для всех чатов</strong> или <strong>только для текущего чата</strong> — включается и выключается одним нажатием прямо в окне запуска «Арт».</div>
+                </div>
+            </div>
+
+            <div class="ps-card">
+                <div class="ps-card-title">
                     <span>${runtime.editingRefId ? 'Изменить правило' : 'Новое правило уточнения'}</span>
                     ${renderHelpBtn(root, 'h_refp')}
                 </div>
-                ${renderHelpBox(root, 'h_refp', 'Постоянные правила или пожелания для ИИ-режиссера с высшим приоритетом (например: «всегда рисуй атмосферу 1920-х» или правила ракурса). Включаются и выключаются одним нажатием.')}
+                ${renderHelpBox(root, 'h_refp', 'Опишите свое правило простыми словами и нажмите «Собрать правило с помощью ИИ», либо впишите готовое правило вручную ниже.')}
 
                 <input type="text" class="ps-in" id="ps-rp-name" value="${esc(runtime.refFormName)}" placeholder="Короткое название правила..." />
                 <div class="ps-seg ps-seg-2">
@@ -2847,6 +3308,14 @@ function renderSubScreenHtml(root, profInfo) {
                 </div>
             </div>
             <div class="ps-card">
+                <div class="ps-card-title">
+                    <span>Видимость стрелок листания на арте</span>
+                    <span style="color:var(--ps-accent);font-size:12px" data-arrow-op-lbl="1">${Number.isFinite(Number(root.arrowOpacity)) ? Math.round(Number(root.arrowOpacity)) : 45}%</span>
+                </div>
+                <div class="ps-sub">Полупрозрачные стрелки по бокам самого рисунка (0% — полностью скрыты, 45% — мягкие полупрозрачные, 100% — яркие).</div>
+                <input type="range" min="0" max="100" step="5" id="ps-arrow-opacity" value="${Number.isFinite(Number(root.arrowOpacity)) ? Math.round(Number(root.arrowOpacity)) : 45}" style="width:100%;accent-color:var(--ps-accent);cursor:pointer" />
+            </div>
+            <div class="ps-card">
                 <div class="ps-card-title">Подсказки-вопросики [ ? ]</div>
                 <div class="ps-seg ps-seg-2">
                     <button type="button" class="ps-seg-btn ${root.showHelpButtons !== false ? 'ps-on' : ''}" data-ps="set-helpbtns" data-val="1">Показывать</button>
@@ -2910,9 +3379,11 @@ function renderSubScreenHtml(root, profInfo) {
                     }).join('')}
                 </div>
                 <div class="ps-card">
-                    <div class="ps-card-title">Чистый визуальный промпт в Арт-гене</div>
-                    <div class="ps-sub"><strong style="color:var(--ps-text)">Стиль:</strong> ${esc(ac.styleText || '(нет)')}</div>
-                    <pre class="ps-pre">${esc(ac.rawScenePrompt)}</pre>
+                    <div class="ps-card-title">
+                        <span>Итоговый промпт, ушедший в Арт-ген</span>
+                        <span style="color:var(--ps-accent);font-size:11.5px">${esc(ac.styleName || '')}</span>
+                    </div>
+                    <pre class="ps-pre">${esc(ac.finalCombinedPrompt || ac.rawScenePrompt)}</pre>
                 </div>
             ` : ''}
             ${ep ? `
@@ -3139,21 +3610,36 @@ function renderMainArtbookWindow() {
     win.querySelector('#ps-send-user-chk')?.addEventListener('change', (e) => { cfg.sendUserAvatar = Boolean(e.target.checked); saveRootConfig(); });
     win.querySelector('#ps-neg-sel')?.addEventListener('change', (e) => { cfg.imageNegativeId = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-custom-style')?.addEventListener('input', (e) => { cfg.customStyleText = e.target.value; cfg.stSdCustomStyle = e.target.value; saveRootConfig(); });
+    win.querySelector('#ps-arrow-opacity')?.addEventListener('input', (e) => {
+        const prevZero = Number(root.arrowOpacity) === 0;
+        const val = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+        root.arrowOpacity = val;
+        saveRootConfig();
+        const opLbl = win.querySelector('[data-arrow-op-lbl]');
+        if (opLbl) opLbl.textContent = `${val}%`;
+        if (prevZero !== (val === 0)) {
+            renderAllChatMessages();
+        } else {
+            document.querySelectorAll('#chat .pa-mes-host').forEach((h) => {
+                h.style.setProperty('--pa-arrow-opacity', (val / 100).toFixed(2));
+            });
+        }
+    });
     
     const mcntCustomIn = win.querySelector('#ps-mcnt-custom');
     if (mcntCustomIn) {
         mcntCustomIn.addEventListener('input', () => {
             const rawVal = String(mcntCustomIn.value || '').trim();
-            if (!rawVal) return;
+            if (rawVal === '') return;
             const num = Number(rawVal);
-            if (Number.isFinite(num) && num >= 1) {
-                const clamped = Math.min(500, Math.round(num));
+            if (Number.isFinite(num) && num >= 0) {
+                const clamped = Math.max(0, Math.min(500, Math.round(num)));
                 cfg.messageCount = clamped;
                 saveRootConfig();
                 const lbl = win.querySelector('#ps-mcnt-live-lbl');
                 if (lbl) lbl.textContent = formatMessageCountLabel(clamped);
                 win.querySelectorAll('[data-ps="set-mcnt"]').forEach((chip) => {
-                    chip.classList.toggle('ps-on', Number(chip.dataset.n) === clamped);
+                    chip.classList.toggle('ps-on', chip.dataset.n !== 'all' && Number(chip.dataset.n) === clamped);
                 });
             }
         });
@@ -3177,6 +3663,15 @@ function renderMainArtbookWindow() {
     win.querySelector('#ps-cb-concept-mode')?.addEventListener('change', (e) => { runtime.btnFormConceptMode = e.target.value; });
     win.querySelector('#ps-cb-comic-mode')?.addEventListener('change', (e) => { runtime.btnFormComicMode = e.target.value; });
     win.querySelector('#ps-cnote-ta')?.addEventListener('input', (e) => { cfg.conceptCustomNote = e.target.value; saveRootConfig(); });
+    win.querySelector('#ps-cblk-custom')?.addEventListener('input', (e) => {
+        const raw = String(e.target.value || '').trim();
+        const clamped = raw === '' ? 0 : Math.max(0, Math.min(80, Math.round(Number(raw) || 0)));
+        cfg.conceptBlockCount = clamped;
+        saveRootConfig();
+        win.querySelectorAll('[data-ps="set-cblk"]').forEach((c) => {
+            c.classList.toggle('ps-on', Number(c.dataset.n) === clamped);
+        });
+    });
     win.querySelector('#ps-cdeliv-sel')?.addEventListener('change', (e) => { cfg.comicDelivery = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-cpreset-sel')?.addEventListener('change', (e) => { cfg.comicPreset = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-comicnote-ta')?.addEventListener('input', (e) => { cfg.comicCustomNote = e.target.value; saveRootConfig(); });
@@ -3269,11 +3764,12 @@ function renderMainArtbookWindow() {
         try {
             const effectiveTransport = cfg.transportMode === 'json_schema' ? 'json_schema' : 'prefill_user_msg';
             const oneTimeRef = runtime.btnFormTempRefDataUrl;
+            const chosenBtnLang = runtime.btnFormPromptLang || root.aiHelperPromptLang || 'en';
             const task = buildUniversalCustomButtonPromptTask(
                 wish,
                 runtime.btnFormType,
                 runtime.btnFormAllowChars,
-                root.aiHelperPromptLang || 'auto',
+                chosenBtnLang,
                 { transportMode: effectiveTransport, hasReferenceImage: Boolean(oneTimeRef) },
             );
             setInternalArtbookRunning(true);
@@ -3334,6 +3830,7 @@ function renderMainArtbookWindow() {
                 hit.categoryId = runtime.btnFormCategoryId || 'cat_custom';
                 hit.buttonType = runtime.btnFormType || 'special';
                 hit.conceptMode = runtime.btnFormConceptMode || 'auto';
+                hit.conceptTextMode = runtime.btnFormConceptTextMode || 'auto';
                 hit.comicMode = runtime.btnFormComicMode || '';
                 hit.charsMode = savedCharsMode;
                 hit.allowCharacters = savedCharsMode !== 'no';
@@ -3347,6 +3844,7 @@ function renderMainArtbookWindow() {
                 categoryId: runtime.btnFormCategoryId || 'cat_custom',
                 buttonType: runtime.btnFormType || 'special',
                 conceptMode: runtime.btnFormConceptMode || 'auto',
+                conceptTextMode: runtime.btnFormConceptTextMode || 'auto',
                 comicMode: runtime.btnFormComicMode || '',
                 charsMode: savedCharsMode,
                 allowCharacters: savedCharsMode !== 'no',
@@ -3358,6 +3856,9 @@ function renderMainArtbookWindow() {
         runtime.btnFormName = '';
         runtime.btnFormWish = '';
         runtime.btnFormPrompt = '';
+        runtime.btnFormConceptMode = 'auto';
+        runtime.btnFormConceptTextMode = 'auto';
+        runtime.btnFormComicMode = '';
         runtime.btnFormError = '';
         clearTemporaryButtonRefDraft();
         saveRootConfig();
@@ -3370,6 +3871,9 @@ function renderMainArtbookWindow() {
         runtime.btnFormName = '';
         runtime.btnFormWish = '';
         runtime.btnFormPrompt = '';
+        runtime.btnFormConceptMode = 'auto';
+        runtime.btnFormConceptTextMode = 'auto';
+        runtime.btnFormComicMode = '';
         runtime.btnFormError = '';
         clearTemporaryButtonRefDraft();
         renderMainArtbookWindow();
@@ -3620,8 +4124,7 @@ function renderMainArtbookWindow() {
             else if (act === 'refs-none') { cfg.pickedRefUids = []; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'clear-all-pins') { root.pinnedContextArts = []; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'set-mcnt') {
-                const n = Number(btn.dataset.n);
-                cfg.messageCount = Number.isFinite(n) && n >= 0 ? n : 5;
+                cfg.messageCount = normalizeMessageCountSetting(btn.dataset.n);
                 saveRootConfig();
                 renderMainArtbookWindow();
             }
@@ -3654,6 +4157,9 @@ function renderMainArtbookWindow() {
                 }
             }
             else if (act === 'set-ctxtmode') { cfg.conceptTextMode = btn.dataset.val || 'none'; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-styleorder') { cfg.styleOrder = btn.dataset.val === 'prompt_first' ? 'prompt_first' : 'style_first'; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'set-cnum') { cfg.conceptNumbering = btn.dataset.val || 'auto'; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
+            else if (act === 'set-cblk') { cfg.conceptBlockCount = Math.max(0, Math.min(80, Math.round(Number(btn.dataset.n) || 0))); saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'set-cauto') { cfg.comicAutoContinuity = btn.dataset.val === '1'; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'del-cat') {
                 const cid = btn.dataset.cid;
@@ -3670,6 +4176,8 @@ function renderMainArtbookWindow() {
                 renderMainArtbookWindow();
             }
             else if (act === 'cb-scope') { syncCbForm(); runtime.btnFormScope = btn.dataset.sc; renderMainArtbookWindow(); }
+            else if (act === 'cb-ctxt') { syncCbForm(); runtime.btnFormConceptTextMode = btn.dataset.val || 'auto'; renderMainArtbookWindow(); }
+            else if (act === 'cb-lang') { syncCbForm(); runtime.btnFormPromptLang = btn.dataset.val === 'ru' ? 'ru' : 'en'; root.aiHelperPromptLang = runtime.btnFormPromptLang; saveRootConfig(); renderMainArtbookWindow(); }
             else if (act === 'edit-cb') {
                 const cb = root.customButtons.find((x) => x.id === btn.dataset.id);
                 if (!cb) return;
@@ -3680,6 +4188,9 @@ function renderMainArtbookWindow() {
                 runtime.btnFormName = cb.name;
                 runtime.btnFormCategoryId = cb.categoryId || 'cat_custom';
                 runtime.btnFormType = cb.buttonType || 'special';
+                runtime.btnFormConceptMode = cb.conceptMode || 'auto';
+                runtime.btnFormConceptTextMode = cb.conceptTextMode || 'auto';
+                runtime.btnFormComicMode = cb.comicMode || '';
                 runtime.btnFormAllowChars = cb.charsMode === "auto" ? "auto" : (cb.allowCharacters !== false);
                 runtime.btnFormScope = cb.defaultScope || 'from_scene';
                 runtime.btnFormPrompt = cb.prompt || '';

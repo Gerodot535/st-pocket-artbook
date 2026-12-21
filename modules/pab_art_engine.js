@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
+} from './pab_core_utils.js?v=1.8.0-beta-mxx8bxzr';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -430,21 +430,84 @@ const DALLE3_SIZE_MAP = Object.freeze({
     '16:9': '1792x1024',
 });
 
-// Direct delegation to live 0xl0cal/sillyimages src/modelCapabilities.js when mounted, with offline fallback
+function isLegacyGemini25WithoutImageSize(modelId) {
+    const clean = String(modelId || '').toLowerCase().trim().replace(/^(?:google|models)\//, '');
+    if (!clean) return false;
+    if (clean.startsWith('gemini-2.5-flash-image')) return true;
+    if (clean.includes('nano-banana') || clean.includes('nano banana')) {
+        if (/nano[- ]banana[- ]?(?:[2-9]|\d{2,}|pro|ultra|max|plus|v[2-9])/i.test(clean)) return false;
+        return true;
+    }
+    return false;
+}
+
+function inspectImageDataUrlHeader(dataUrl) {
+    try {
+        const str = String(dataUrl || '');
+        const m = str.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/);
+        if (!m) return null;
+        const mime = m[1].toLowerCase();
+        const b64 = m[2];
+        const approxKb = Math.round((b64.length * 0.75) / 1024);
+        const headB64 = b64.slice(0, 4096);
+        const bin = typeof Buffer !== 'undefined'
+            ? Buffer.from(headB64, 'base64')
+            : Uint8Array.from(atob(headB64), (c) => c.charCodeAt(0));
+        let width = 0;
+        let height = 0;
+        if (bin.length >= 24 && bin[0] === 0x89 && bin[1] === 0x50 && bin[2] === 0x4e && bin[3] === 0x47) {
+            width = ((bin[16] << 24) >>> 0) + (bin[17] << 16) + (bin[18] << 8) + bin[19];
+            height = ((bin[20] << 24) >>> 0) + (bin[21] << 16) + (bin[22] << 8) + bin[23];
+        } else if (bin.length >= 4 && bin[0] === 0xff && bin[1] === 0xd8) {
+            let off = 2;
+            while (off + 9 < bin.length) {
+                if (bin[off] !== 0xff) { off++; continue; }
+                const marker = bin[off + 1];
+                if (marker === 0xff) { off++; continue; }
+                if (marker >= 0xc0 && marker <= 0xc3) {
+                    height = (bin[off + 5] << 8) | bin[off + 6];
+                    width = (bin[off + 7] << 8) | bin[off + 8];
+                    break;
+                }
+                const segLen = (bin[off + 2] << 8) | bin[off + 3];
+                if (segLen < 2) break;
+                off += 2 + segLen;
+            }
+        } else if (bin.length >= 30 && bin[0] === 0x52 && bin[1] === 0x49 && bin[2] === 0x46 && bin[3] === 0x46) {
+            const fourCC = String.fromCharCode(bin[12], bin[13], bin[14], bin[15]);
+            if (fourCC === 'VP8 ' && bin.length >= 30) {
+                width = (bin[26] | (bin[27] << 8)) & 0x3fff;
+                height = (bin[28] | (bin[29] << 8)) & 0x3fff;
+            } else if (fourCC === 'VP8L' && bin.length >= 25) {
+                const bits = bin[21] | (bin[22] << 8) | (bin[23] << 16) | ((bin[24] << 24) >>> 0);
+                width = (bits & 0x3fff) + 1;
+                height = ((bits >>> 14) & 0x3fff) + 1;
+            } else if (fourCC === 'VP8X' && bin.length >= 30) {
+                width = 1 + (bin[24] | (bin[25] << 8) | (bin[26] << 16));
+                height = 1 + (bin[27] | (bin[28] << 8) | (bin[29] << 16));
+            }
+        }
+        return { mime, approxKb, width, height };
+    } catch {
+        return null;
+    }
+}
+
+// Direct delegation to live 0xl0cal/sillyimages src/modelCapabilities.js when mounted, with future-proof upgrade for new aliases
 export function classifySillyImagesGeminiModel(modelId) {
     const id = String(modelId || '').toLowerCase().trim();
     if (!id) return 'unknown';
     const clean = id.replace(/^(?:google|models)\//, '');
-    if (typeof liveSillyImagesBridge?.classifyGeminiModel === 'function') {
-        return liveSillyImagesBridge.classifyGeminiModel(clean);
-    }
-    if (clean.startsWith('gemini-3.1-flash-image') || clean.includes('nano-banana-2') || clean.includes('nano banana 2')) {
+    if (/^gemini-(?:3\.[1-9]|[4-9]\d*)/.test(clean) || /nano[- ]banana[- ]?(?:[2-9]|\d{2,}|ultra|max)/i.test(clean)) {
         return 'gemini-3.1-flash-image';
     }
     if (clean.startsWith('gemini-3-pro-image') || clean.includes('nano-banana-pro') || clean.includes('nano banana pro')) {
         return 'gemini-3-pro-image';
     }
-    if (clean.startsWith('gemini-2.5-flash-image') || clean.includes('nano-banana')) {
+    if (typeof liveSillyImagesBridge?.classifyGeminiModel === 'function') {
+        return liveSillyImagesBridge.classifyGeminiModel(clean);
+    }
+    if (isLegacyGemini25WithoutImageSize(clean)) {
         return 'gemini-2.5-flash-image';
     }
     return 'unknown';
@@ -453,23 +516,25 @@ export function classifySillyImagesGeminiModel(modelId) {
 export function getSillyImagesGeminiCaps(modelId) {
     const raw = String(modelId || '').trim();
     const clean = raw.replace(/^(?:google|models)\//i, '');
+    const upgradedKind = classifySillyImagesGeminiModel(clean);
     if (typeof liveSillyImagesBridge?.getGeminiCapabilities === 'function') {
         const liveCaps = liveSillyImagesBridge.getGeminiCapabilities(clean);
-        if (liveCaps && typeof liveCaps === 'object') {
-            const kind = typeof liveSillyImagesBridge.classifyGeminiModel === 'function'
-                ? liveSillyImagesBridge.classifyGeminiModel(clean)
-                : 'live';
+        const liveRawKind = typeof liveSillyImagesBridge.classifyGeminiModel === 'function'
+            ? liveSillyImagesBridge.classifyGeminiModel(clean)
+            : 'live';
+        const wasMisclassifiedAsOld25 = liveRawKind === 'gemini-2.5-flash-image' && !isLegacyGemini25WithoutImageSize(clean);
+        if (liveCaps && typeof liveCaps === 'object' && !wasMisclassifiedAsOld25) {
             return {
-                kind,
-                maxReferences: Number.isFinite(Number(liveCaps.maxReferences)) ? Number(liveCaps.maxReferences) : 5,
-                imageSizes: Array.isArray(liveCaps.imageSizes) ? [...liveCaps.imageSizes] : null,
+                kind: liveRawKind,
+                maxReferences: Number.isFinite(Number(liveCaps.maxReferences)) ? Number(liveCaps.maxReferences) : 14,
+                imageSizes: Array.isArray(liveCaps.imageSizes) ? [...liveCaps.imageSizes] : ['512', '1K', '2K', '4K'],
                 aspectRatios: Array.isArray(liveCaps.aspectRatios) && liveCaps.aspectRatios.length > 0
                     ? [...liveCaps.aspectRatios]
                     : [...STANDARD_TEN_ASPECT_IDS],
             };
         }
     }
-    const kind = classifySillyImagesGeminiModel(modelId);
+    const kind = upgradedKind;
     if (kind === 'gemini-3.1-flash-image') {
         return { kind, maxReferences: 14, imageSizes: ['512', '1K', '2K', '4K'], aspectRatios: GEMINI_31_ASPECT_IDS };
     }
@@ -1052,23 +1117,44 @@ export function resolveIsolatedImageConfig(cfgBase, requestedProfileId = '') {
         sendRefDescriptions: cfgBase.sendRefDescriptions !== false,
     };
 
-    // When explicitId is empty ("Active Profile"), read live top-level cfgBase if populated so unsaved active edits work too,
-    // falling back to activeNamedProfile snapshot when top-level fields are blank.
-    // When explicitId IS set, strictly isolate to selectedProfile only (zero key leakage across profiles).
+    // Future-proof pass-through: preserve EVERY custom/new field from the profile (e.g. tomorrow's 16K models or new providers)
+    const GLOBAL_NON_PROFILE_KEYS = new Set([
+        'connectionProfiles', 'activeConnectionProfileId', 'styles', 'stylePresets', 'activeStyleId',
+        'negativePrompts', 'activeNegativePromptId', 'references', 'additionalReferences', 'logs',
+    ]);
     const useLiveBase = !explicitId && Boolean(cfgBase.apiKey || cfgBase.endpoint || cfgBase.model || !activeNamedProfile);
-    const sourceSnapshot = explicitId ? (selectedProfile || {}) : (useLiveBase ? cfgBase : activeNamedProfile);
+    const mergedSource = explicitId
+        ? { ...(selectedProfile || {}) }
+        : { ...(activeNamedProfile || {}), ...(useLiveBase ? cfgBase : {}) };
+
     const isolatedConn = {};
     for (const [key, defVal] of Object.entries(SILLYIMAGES_DEFAULT_CONNECTION_FIELDS)) {
-        const val = Object.prototype.hasOwnProperty.call(sourceSnapshot, key) ? sourceSnapshot[key] : undefined;
+        const val = Object.prototype.hasOwnProperty.call(mergedSource, key) ? mergedSource[key] : undefined;
         isolatedConn[key] = val !== undefined && val !== null ? val : defVal;
+    }
+    for (const [key, val] of Object.entries(mergedSource)) {
+        if (GLOBAL_NON_PROFILE_KEYS.has(key) || key === 'id' || key === 'name') continue;
+        if (isolatedConn[key] === undefined && val !== undefined && typeof val !== 'function') {
+            isolatedConn[key] = val;
+        }
+    }
+    // If top-level cfgBase had factory default '1K' while activeNamedProfile explicitly saved '2K'/'4K'/etc. for the same model, keep profile's resolution
+    if (!explicitId && activeNamedProfile && activeNamedProfile.model === isolatedConn.model) {
+        if (activeNamedProfile.imageSize && activeNamedProfile.imageSize !== '1K' && cfgBase.imageSize === '1K') {
+            // Respect whichever was actually configured: in SillyImages UI edits write to both cfgBase and activeNamedProfile;
+            // only recover activeNamedProfile.imageSize when cfgBase lacks own explicit sync.
+            if (!Object.prototype.hasOwnProperty.call(cfgBase, 'imageSize')) {
+                isolatedConn.imageSize = activeNamedProfile.imageSize;
+            }
+        }
     }
 
     isolatedConn.apiKey = explicitId
         ? String(selectedProfile?.apiKey ?? '')
-        : String(sourceSnapshot?.apiKey ?? '');
+        : String(mergedSource?.apiKey ?? '');
     const rawEp = explicitId
         ? String(selectedProfile?.endpoint ?? '')
-        : String(sourceSnapshot?.endpoint ?? '');
+        : String(mergedSource?.endpoint ?? '');
     isolatedConn.rawConfiguredEndpoint = rawEp;
     isolatedConn.endpoint = normalizeProviderEndpoint(isolatedConn.apiType, rawEp);
 
@@ -2653,18 +2739,6 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         }
     }
 
-    let baseStyledPrompt = mediumNeutralScenePrompt;
-    if (styleText) {
-        if (styleWrapMode === 'sillyimages_tag') {
-            baseStyledPrompt = `[STYLE: ${styleText}]\n\n${mediumNeutralScenePrompt}`;
-        } else if (styleWrapMode === 'suffix') {
-            baseStyledPrompt = `${mediumNeutralScenePrompt}\n\n${styleText}`;
-        } else {
-            // 'plain_prefix': clean direct style direction at the very top without bracket noise
-            baseStyledPrompt = `${styleText}\n\n${mediumNeutralScenePrompt}`;
-        }
-    }
-
     const unstyledWithRefOnly = refDescriptionsBlock
         ? `${mediumNeutralScenePrompt}\n\nCharacter reference descriptions:\n${refDescriptionsBlock}`
         : mediumNeutralScenePrompt;
@@ -2672,9 +2746,17 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         ? `${unstyledWithRefOnly}\n\n[NEGATIVE / DO NOT INCLUDE: ${negativePrompt}]`
         : unstyledWithRefOnly;
 
-    const promptWithRefOnly = refDescriptionsBlock
-        ? `${baseStyledPrompt}\n\nCharacter reference descriptions:\n${refDescriptionsBlock}`
-        : baseStyledPrompt;
+    const cleanStyleBody = styleText.replace(/^\[?\s*STYLE\s*:\s*/i, '').replace(/\]\s*$/, '').trim();
+    let promptWithRefOnly;
+    if (!cleanStyleBody) {
+        promptWithRefOnly = unstyledWithRefOnly;
+    } else if (styleWrapMode === 'suffix') {
+        promptWithRefOnly = `${unstyledWithRefOnly}\n\n[STYLE: ${cleanStyleBody}]`;
+    } else if (styleWrapMode === 'sillyimages_tag') {
+        promptWithRefOnly = `[STYLE: ${cleanStyleBody}]\n\n${unstyledWithRefOnly}`;
+    } else {
+        promptWithRefOnly = `${cleanStyleBody}\n\n${unstyledWithRefOnly}`;
+    }
 
     // For LLM/diffusion endpoints without a dedicated negative_prompt JSON field, append explicit exclusion block when set
     const promptWithRefText = negativePrompt
@@ -2713,7 +2795,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         aspectRatio: effectiveDisplayAspect,
         styleName: styleId === '__none__'
             ? 'Без стиля (отключено)'
-            : (styleText ? `Применён (${styleWrapMode})` : 'Пустой / не задан в профиле'),
+            : (styleText ? `Применён (${styleWrapMode === 'suffix' ? 'Промпт -> Стиль в конце' : 'Стиль -> Промпт'})` : 'Пустой / не задан в профиле'),
         styleText: styleText || '',
         rawScenePrompt: cleanPrompt,
         negativePrompt: negativePrompt || '',
@@ -2778,8 +2860,36 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             return await urlToDataUrl(pUrl, signal, timeoutMs);
         }
 
-        // 0.5 DIRECT LIVE SILLYIMAGES PROVIDER DELEGATION (zero drift across official SillyImages updates)
-        if (liveSillyImagesBridge && !(apiType === 'openai' && /google-ai/i.test(String(endpoint || '')))) {
+        // 0.5 DIRECT LIVE SILLYIMAGES PROVIDER DELEGATION (zero drift across official SillyImages updates,
+        // bypassing SillyImages ONLY when its static whitelist would silently strip user's 2K/4K/16K imageSize or refs on newer models!)
+        const liveBridgeWouldStripResolutionOrRefs = (() => {
+            if (!liveSillyImagesBridge) return false;
+            const reqImgSize = String(imgCfg.imageSize || '').trim();
+            if (apiType === 'gemini') {
+                const liveGemCaps = typeof liveSillyImagesBridge.getGeminiCapabilities === 'function'
+                    ? liveSillyImagesBridge.getGeminiCapabilities(String(model || '').replace(/^models\//i, ''))
+                    : null;
+                if (liveGemCaps) {
+                    const wantsCustomRes = Boolean(reqImgSize) && !isLegacyGemini25WithoutImageSize(model);
+                    if (wantsCustomRes && (!Array.isArray(liveGemCaps.imageSizes) || !liveGemCaps.imageSizes.includes(reqImgSize))) {
+                        return true;
+                    }
+                    if (imageRefs.length > (Number(liveGemCaps.maxReferences) || 0) && !isLegacyGemini25WithoutImageSize(model)) {
+                        return true;
+                    }
+                }
+            } else if (apiType === 'openrouter' && reqImgSize && reqImgSize.toUpperCase() !== '1K') {
+                const liveOrCaps = typeof liveSillyImagesBridge.getOpenRouterCapabilities === 'function'
+                    ? liveSillyImagesBridge.getOpenRouterCapabilities(model)
+                    : null;
+                if (liveOrCaps && (!Array.isArray(liveOrCaps.imageSizes) || !liveOrCaps.imageSizes.includes(reqImgSize))) {
+                    return true;
+                }
+            }
+            return false;
+        })();
+
+        if (liveSillyImagesBridge && !liveBridgeWouldStripResolutionOrRefs && !(apiType === 'openai' && /google-ai/i.test(String(endpoint || '')))) {
             const baseSiSettings = buildSillyImagesRuntimeSettings(imgCfg);
             const baseLiveProv = typeof liveSillyImagesBridge.resolveActiveProvider === 'function'
                 ? liveSillyImagesBridge.resolveActiveProvider(baseSiSettings)
@@ -2820,6 +2930,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                     && liveReqProv.supportsNegativePrompt(providerSettings) === true;
                 let delegatedPrompt = promptWithRefText;
                 let delegatedStyle = '';
+                const isPlainTagProvider = apiType === 'novelai' || apiType === 'naistera';
                 if (apiType === 'a1111') {
                     const a1111Base = resolvedRefs.some((r) => r.description)
                         ? `${cleanPrompt}, ${resolvedRefs.map((r) => r.description).filter(Boolean).join(', ')}`
@@ -2827,9 +2938,17 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                     delegatedPrompt = styleText
                         ? (styleWrapMode === 'suffix' ? `${a1111Base}, ${styleText}` : `${styleText}, ${a1111Base}`)
                         : a1111Base;
+                } else if (styleWrapMode === 'suffix') {
+                    // Prompt -> Style at the very end: keep delegatedStyle empty so SillyImages does not prepend it back to the top!
+                    delegatedStyle = '';
+                    if (isPlainTagProvider) {
+                        const plainBase = supportsDedicatedNegative ? unstyledWithRefOnly : unstyledWithRefText;
+                        delegatedPrompt = styleText ? `${plainBase}, ${styleText}` : plainBase;
+                    } else {
+                        delegatedPrompt = supportsDedicatedNegative ? promptWithRefOnly : promptWithRefText;
+                    }
                 } else if (styleWrapMode === 'sillyimages_tag') {
                     delegatedStyle = styleText;
-                    const isPlainTagProvider = apiType === 'novelai' || apiType === 'naistera';
                     if (isPlainTagProvider) {
                         delegatedPrompt = supportsDedicatedNegative ? unstyledWithRefOnly : unstyledWithRefText;
                     } else if (supportsDedicatedNegative) {
@@ -2849,6 +2968,9 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 const siOptions = {
                     signal: bridgeAbort.signal,
                     aspectRatio: aspect !== 'native' ? aspect : undefined,
+                    imageSize: providerSettings.imageSize || undefined,
+                    quality: providerSettings.quality || undefined,
+                    size: providerSettings.size || undefined,
                     negativePrompt: negativePrompt || '',
                     matchedAdditionalRefs: [],
                     characterDescriptionPromptBlock: '',
@@ -2859,7 +2981,10 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                         bridge: 'sillyimages-live-provider',
                         providerId: liveReqProv.id || apiType,
                         model: providerSettings.apiType === 'naistera' ? providerSettings.naisteraModel : providerSettings.model,
-                        aspectRatio: siOptions.aspectRatio || '(из профиля SillyImages)',
+                        aspectRatio: siOptions.aspectRatio || providerSettings.aspectRatio || '(из профиля SillyImages)',
+                        imageSize: providerSettings.imageSize || '(не задан)',
+                        quality: providerSettings.quality || providerSettings.xaiQuality || '(по умолчанию)',
+                        resolution: providerSettings.size || providerSettings.novelaiResolution || providerSettings.xaiResolution || '(по умолчанию)',
                         styleApplied: styleText ? styleText.slice(0, 200) : '(без стиля)',
                         referencesAttached: siRefs.length,
                         referencesFormat: refFmt,
@@ -2903,11 +3028,13 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                         throw new Error(`${liveReqProv.displayName || apiType} не вернул изображение.`);
                     }
                     if (lastRequestDiagnostics.art) {
+                        const hdr = inspectImageDataUrlHeader(finalDataUrl);
+                        const dimStr = (hdr && hdr.width && hdr.height) ? `${hdr.width}x${hdr.height} px · ${hdr.mime} · ${hdr.approxKb} КБ` : `${Math.round(finalDataUrl.length * 0.75 / 1024)} КБ`;
                         lastRequestDiagnostics.art.finishedAt = Date.now();
                         lastRequestDiagnostics.art.ok = true;
                         lastRequestDiagnostics.art.httpStatus = 200;
                         lastRequestDiagnostics.art.status = `HTTP 200 OK (SillyImages Live: ${liveReqProv.displayName || apiType})`;
-                        lastRequestDiagnostics.art.responsePreview = `Получен готовый арт через живой движок SillyImages (${Math.round(finalDataUrl.length / 1024)} КБ).`;
+                        lastRequestDiagnostics.art.responsePreview = `Получен оригинал без сжатия (${dimStr}).`;
                     }
                     return finalDataUrl;
                 } catch (liveErr) {
@@ -3069,16 +3196,11 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             const orCaps = getSillyImagesOpenRouterCaps(model);
             const profOrAspect = String(imgCfg.aspectRatio || '1:1').trim();
             let effectiveOrAspect = aspect !== 'native' ? aspect : profOrAspect;
-            if (!orCaps.aspectRatios.includes(effectiveOrAspect)) {
-                effectiveOrAspect = orCaps.aspectRatios.includes(profOrAspect) ? profOrAspect : '1:1';
-            }
-            let effectiveOrSize = '';
-            if (Array.isArray(orCaps.imageSizes) && imgCfg.imageSize) {
-                const candSz = String(imgCfg.imageSize).trim().toUpperCase();
-                effectiveOrSize = orCaps.imageSizes.includes(candSz)
-                    ? candSz
-                    : (orCaps.imageSizes.includes('1K') ? '1K' : '');
-            }
+            if (!effectiveOrAspect) effectiveOrAspect = '1:1';
+            // Future-proof resolution pass-through: send ANY user-configured imageSize (2K, 4K, 8K, 16K, etc.) without static whitelist clipping!
+            const effectiveOrSize = (!isLegacyGemini25WithoutImageSize(model) && imgCfg.imageSize)
+                ? String(imgCfg.imageSize).trim()
+                : '';
 
             const headers = {
                 Authorization: `Bearer ${imgCfg.apiKey}`,
@@ -3104,16 +3226,16 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 messageContent = contentParts;
             }
 
-            const sendOpenRouter = async (withAspect) => {
+            const sendOpenRouter = async (mode = 'full') => {
                 const payload = {
                     model,
                     messages: [{ role: 'user', content: messageContent }],
                     modalities: orCaps.isGeminiOpenRouter ? ['image', 'text'] : ['image'],
                     enable_base64_output: true,
                 };
-                if (withAspect) {
+                if (mode === 'full' || mode === 'aspect_only') {
                     const imageConfig = { aspect_ratio: effectiveOrAspect };
-                    if (effectiveOrSize) {
+                    if (mode === 'full' && effectiveOrSize) {
                         imageConfig.image_size = effectiveOrSize;
                     }
                     payload.image_config = imageConfig;
@@ -3125,10 +3247,14 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 }, timeoutMs, signal);
             };
 
-            let resp = await sendOpenRouter(true);
+            let resp = await sendOpenRouter('full');
+            if (!resp.ok && [400, 404, 422].includes(resp.status) && effectiveOrSize) {
+                emit(stagePrefix, `Модель не приняла image_size=${effectiveOrSize} · повтор с сохранением пропорций...`, attemptNum, providerLabel);
+                resp = await sendOpenRouter('aspect_only');
+            }
             if (!resp.ok && [400, 404, 422].includes(resp.status)) {
                 emit(stagePrefix, 'Модель не принимает image_config · повтор в родном формате модели...', attemptNum, providerLabel);
-                resp = await sendOpenRouter(false);
+                resp = await sendOpenRouter('none');
             }
             if (!resp.ok) {
                 throw new Error(formatHttpProviderError('OpenRouter', resp.status, await resp.text().catch(() => '')));
@@ -3172,14 +3298,11 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             const maxGeminiRefs = gemCaps.maxReferences;
             const profGemAspect = String(imgCfg.aspectRatio || '1:1').trim();
             let effectiveGemAspect = aspect !== 'native' ? aspect : profGemAspect;
-            if (!gemCaps.aspectRatios.includes(effectiveGemAspect)) {
-                effectiveGemAspect = gemCaps.aspectRatios.includes(profGemAspect) ? profGemAspect : '1:1';
-            }
-            let effectiveGemSize = '';
-            if (Array.isArray(gemCaps.imageSizes) && imgCfg.imageSize) {
-                const candSz = String(imgCfg.imageSize).trim().toUpperCase();
-                effectiveGemSize = gemCaps.imageSizes.includes(candSz) ? candSz : '';
-            }
+            if (!effectiveGemAspect) effectiveGemAspect = '1:1';
+            // Future-proof resolution pass-through: send ANY user-configured imageSize (2K, 4K, 8K, 16K, etc.) without static whitelist clipping!
+            const effectiveGemSize = (!isLegacyGemini25WithoutImageSize(model) && imgCfg.imageSize)
+                ? String(imgCfg.imageSize).trim()
+                : '';
 
             const headers = {
                 Authorization: `Bearer ${imgCfg.apiKey}`,
@@ -3202,11 +3325,11 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             });
             geminiParts.push({ text: buildConditionedPrompt(usedGeminiRefs.length > 0) });
 
-            const sendGemini = async (withImageCfg) => {
+            const sendGemini = async (mode = 'full') => {
                 const genCfg = { responseModalities: ['TEXT', 'IMAGE'] };
-                if (withImageCfg) {
+                if (mode === 'full' || mode === 'aspect_only') {
                     const imgCfgBlock = { aspectRatio: effectiveGemAspect };
-                    if (effectiveGemSize) {
+                    if (mode === 'full' && effectiveGemSize) {
                         imgCfgBlock.imageSize = effectiveGemSize;
                     }
                     genCfg.imageConfig = imgCfgBlock;
@@ -3221,10 +3344,14 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 }, timeoutMs, signal);
             };
 
-            let resp = await sendGemini(true);
+            let resp = await sendGemini('full');
+            if (!resp.ok && [400, 404, 422].includes(resp.status) && effectiveGemSize) {
+                emit(stagePrefix, `Модель не приняла imageSize=${effectiveGemSize} · повтор с сохранением пропорций...`, attemptNum, providerLabel);
+                resp = await sendGemini('aspect_only');
+            }
             if (!resp.ok && [400, 404, 422].includes(resp.status)) {
                 emit(stagePrefix, 'Модель не принимает imageConfig · повтор в родном формате модели...', attemptNum, providerLabel);
-                resp = await sendGemini(false);
+                resp = await sendGemini('none');
             }
             if (!resp.ok) {
                 throw new Error(formatHttpProviderError('Gemini', resp.status, await resp.text().catch(() => '')));

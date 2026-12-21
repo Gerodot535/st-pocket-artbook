@@ -5,7 +5,7 @@ import {
     getTavernContext,
     lastRequestDiagnostics,
     sanitizePayloadStringForLog,
-} from './pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
+} from './pab_core_utils.js?v=1.8.0-beta-mxx8bxzr';
 
 // Macros that always represent dynamic last-message pointers (replaced by Pocket Artbook's exact N-message slice)
 const ALWAYS_CHAT_POINTER_MACRO_RE = /\{\{\s*(?:lastMessage|lastCharMessage|lastUserMessage|lastMessageId)\s*\}\}/gi;
@@ -908,12 +908,15 @@ export async function runLlmGeneration({
                     const allowThoughts = Boolean(oai.show_thoughts);
                     const presetMgr = ctx?.getPresetManager?.('openai');
                     const activePresetName = presetMgr?.getSelectedPresetName?.() || '';
+                    const liveUserMaxTokens = Number(oai.openai_max_tokens)
+                        || Number(globalThis.oai_settings?.openai_max_tokens)
+                        || 0;
                     let reqData = {
                         messages: finalMessages,
                         stream: useStream,
                         chat_completion_source: oai.chat_completion_source || 'openai',
                         model: resolveActiveChatCompletionModelFromOai(oai, ctx) || undefined,
-                        max_tokens: Number(oai.openai_max_tokens) || 4096,
+                        max_tokens: liveUserMaxTokens > 0 ? liveUserMaxTokens : 4096,
                         temperature: Number.isFinite(Number(oai.temp_openai)) ? Number(oai.temp_openai) : 1,
                         custom_url: oai.custom_url || undefined,
                         reverse_proxy: oai.reverse_proxy || undefined,
@@ -928,6 +931,9 @@ export async function runLlmGeneration({
                         if (presetObj) {
                             reqData = await ccs.presetToGeneratePayload({ ...presetObj }, {}, reqData);
                         }
+                    }
+                    if (liveUserMaxTokens > 0) {
+                        reqData.max_tokens = liveUserMaxTokens;
                     }
                     reqData.messages = finalMessages;
                     reqData.stream = useStream;

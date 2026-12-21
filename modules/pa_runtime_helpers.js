@@ -1,10 +1,10 @@
-import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.7.1-beta-mxvsqkw6';
-import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.7.1-beta-mxvsqkw6';
+import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.8.0-beta-mxx8bxzr';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.8.0-beta-mxx8bxzr';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.7.1-beta-mxvsqkw6';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.7.1-beta-mxvsqkw6';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.8.0-beta-mxx8bxzr';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.8.0-beta-mxx8bxzr';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -215,10 +215,13 @@ export function collectHonestSceneContext(mesId, {
     const pickedMsgs = [];
     const castNamesSet = new Set([characterName, userName, ...castObjs.map((c) => String(c?.name || '').trim())].filter(Boolean));
 
-    if (chat.length > 0) {
+    const isAllMessages = messageCount === 'all' || messageCount === -1 || messageCount === '-1';
+    const isZeroMessages = !isAllMessages && (messageCount === 0 || messageCount === '0');
+
+    if (chat.length > 0 && !isZeroMessages) {
         const endIdx = (mesId !== null && mesId !== undefined && chat[Number(mesId)]) ? Number(mesId) : chat.length - 1;
         const numReq = Number(messageCount);
-        const exactCount = (numReq === 0 || messageCount === 'all')
+        const exactCount = isAllMessages
             ? 500
             : Math.max(1, Math.min(500, Number.isFinite(numReq) && numReq > 0 ? Math.round(numReq) : 5));
 
@@ -282,13 +285,19 @@ function sanitizeRawNewlinesInJsonStrings(str) {
 }
 
 function extractTagValue(text, tagName) {
-    const re = new RegExp(`\\[\\[${tagName}\\]\\]([\\s\\S]*?)\\[\\[\\/${tagName}\\]\\]`, 'i');
-    const m = String(text || '').match(re);
-    return m ? m[1].trim() : '';
+    const src = String(text || '');
+    const closedRe = new RegExp(`\\[\\[${tagName}(?:[_\\s-]*\\d+)?\\]\\]([\\s\\S]*?)\\[\\[\\/${tagName}(?:[_\\s-]*\\d+)?\\]\\]`, 'i');
+    const m = src.match(closedRe);
+    if (m) return m[1].trim();
+
+    // Resilient fallback if output hit max_tokens or model omitted closing tag before next [[PA_...]] tag
+    const openRe = new RegExp(`\\[\\[${tagName}(?:[_\\s-]*\\d+)?\\]\\]([\\s\\S]*?)(?=\\[\\[\\/?PA_[A-Z_0-9\\s-]+\\]\\]|$)`, 'i');
+    const mOpen = src.match(openRe);
+    return mOpen ? mOpen[1].trim() : '';
 }
 
 function extractAllTagBlocks(text, tagName) {
-    const re = new RegExp(`\\[\\[${tagName}\\]\\]([\\s\\S]*?)\\[\\[\\/${tagName}\\]\\]`, 'gi');
+    const re = new RegExp(`\\[\\[${tagName}(?:[_\\s-]*\\d+)?\\]\\]([\\s\\S]*?)\\[\\[\\/${tagName}(?:[_\\s-]*\\d+)?\\]\\]`, 'gi');
     const out = [];
     let m;
     const src = String(text || '');
@@ -296,6 +305,84 @@ function extractAllTagBlocks(text, tagName) {
         if (m[1] && m[1].trim()) out.push(m[1].trim());
     }
     return out;
+}
+
+function extractResilientArtTagBlocks(text) {
+    const src = String(text || '');
+    // Split on every opening [[PA_ART]] / [[PA_ART 1]] / [[PA_ART_1]] so an unclosed tag never merges two frames into one!
+    const openRe = /\[\[PA_ART(?:[_\s-]*\d+)?\]\]/gi;
+    const starts = [];
+    let m;
+    while ((m = openRe.exec(src)) !== null) {
+        starts.push({ start: m.index + m[0].length, tagStart: m.index });
+    }
+    const rawSlices = [];
+    if (starts.length > 0) {
+        for (let i = 0; i < starts.length; i++) {
+            const sliceEnd = (i + 1 < starts.length) ? starts[i + 1].tagStart : src.length;
+            let chunk = src.slice(starts[i].start, sliceEnd);
+            const closeIdx = chunk.search(/\[\[\/PA_ART(?:[_\s-]*\d+)?\]\]/i);
+            if (closeIdx >= 0) chunk = chunk.slice(0, closeIdx);
+            chunk = chunk.trim();
+            if (chunk) rawSlices.push(chunk);
+        }
+    } else {
+        // Fallback: model emitted multiple [[PA_PROMPT]] tags directly without [[PA_ART]] wrappers.
+        // Split right after each closing [[/PA_PROMPT]] (or before next frame metadata) so preceding [[PA_CAPTION]] stays attached to its own prompt!
+        const pCloseRe = /\[\[\/PA_PROMPT(?:[_\s-]*\d+)?\]\]/gi;
+        const closeEnds = [];
+        while ((m = pCloseRe.exec(src)) !== null) {
+            closeEnds.push(m.index + m[0].length);
+        }
+        if (closeEnds.length > 1) {
+            let prevEnd = 0;
+            for (let i = 0; i < closeEnds.length; i++) {
+                const segEnd = (i + 1 < closeEnds.length) ? closeEnds[i] : src.length;
+                const chunk = src.slice(prevEnd, segEnd).trim();
+                prevEnd = closeEnds[i];
+                if (chunk && /\[\[PA_PROMPT/i.test(chunk)) rawSlices.push(chunk);
+            }
+            if (rawSlices.length > 0) return rawSlices;
+        }
+        const pOpenRe = /\[\[PA_PROMPT(?:[_\s-]*\d+)?\]\]/gi;
+        const pStarts = [];
+        while ((m = pOpenRe.exec(src)) !== null) {
+            pStarts.push(m.index);
+        }
+        const promptChunks = [];
+        if (pStarts.length > 1) {
+            for (let i = 0; i < pStarts.length; i++) {
+                const segEnd = (i + 1 < pStarts.length) ? pStarts[i + 1] : src.length;
+                const chunk = (i === 0 ? src.slice(0, segEnd) : src.slice(pStarts[i], segEnd)).trim();
+                if (chunk) promptChunks.push(chunk);
+            }
+            return promptChunks;
+        }
+    }
+
+    // Also unpack if a single [[PA_ART]] block accidentally wrapped multiple [[PA_PROMPT]] tags
+    const expanded = [];
+    for (const blk of rawSlices) {
+        const promptsInBlk = extractAllTagBlocks(blk, 'PA_PROMPT');
+        if (promptsInBlk.length > 1) {
+            const captions = extractAllTagBlocks(blk, 'PA_CAPTION');
+            const stories = extractAllTagBlocks(blk, 'PA_STORY');
+            const chars = extractAllTagBlocks(blk, 'PA_CHARS');
+            const aspects = extractAllTagBlocks(blk, 'PA_ASPECT');
+            for (let j = 0; j < promptsInBlk.length; j++) {
+                expanded.push([
+                    captions[j] ? `[[PA_CAPTION]]${captions[j]}[[/PA_CAPTION]]` : '',
+                    chars[j] ? `[[PA_CHARS]]${chars[j]}[[/PA_CHARS]]` : '',
+                    aspects[j] ? `[[PA_ASPECT]]${aspects[j]}[[/PA_ASPECT]]` : '',
+                    stories[j] ? `[[PA_STORY]]${stories[j]}[[/PA_STORY]]` : '',
+                    `[[PA_PROMPT]]${promptsInBlk[j]}[[/PA_PROMPT]]`,
+                ].filter(Boolean).join('\n'));
+            }
+        } else {
+            expanded.push(blk);
+        }
+    }
+    return expanded;
 }
 
 export function parseResilientJsonObject(rawText) {
@@ -396,8 +483,9 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
     }
 
     // 1. Native lightweight Preset Tag Parser ([[PA_TITLE]], [[PA_NOTE]], [[PA_ART]]...[[/PA_ART]])
-    const tagArtBlocks = extractAllTagBlocks(stripped, 'PA_ART');
+    const tagArtBlocks = extractResilientArtTagBlocks(stripped);
     const singleTagPrompt = tagArtBlocks.length === 0 ? extractTagValue(stripped, 'PA_PROMPT') : '';
+    const maxSlots = Math.max(12, Number(fallbackCount) || 1);
     if (tagArtBlocks.length > 0 || singleTagPrompt) {
         const titleFromTag = extractTagValue(stripped, 'PA_TITLE');
         const categoryFromTag = extractTagValue(stripped, 'PA_CATEGORY');
@@ -407,7 +495,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
         const rawBlocks = tagArtBlocks.length > 0 ? tagArtBlocks : [stripped];
         const tagArtworks = rawBlocks
             .map((blk, idx) => {
-                const prm = extractTagValue(blk, 'PA_PROMPT') || (tagArtBlocks.length > 0 ? blk.replace(/\[\[PA_[A-Z_]+\]\][\s\S]*?\[\[\/PA_[A-Z_]+\]\]/gi, '').trim() : singleTagPrompt);
+                const prm = extractTagValue(blk, 'PA_PROMPT') || (tagArtBlocks.length > 0 ? blk.replace(/\[\[PA_[A-Z_0-9\s-]+\]\][\s\S]*?\[\[\/PA_[A-Z_0-9\s-]+\]\]/gi, '').trim() : singleTagPrompt);
                 const charsRaw = extractTagValue(blk, 'PA_CHARS');
                 const aspRaw = extractTagValue(blk, 'PA_ASPECT');
                 return {
@@ -419,7 +507,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
                 };
             })
             .filter((x) => Boolean(x.visual_prompt))
-            .slice(0, Math.max(8, Number(fallbackCount) || 1));
+            .slice(0, maxSlots);
 
         if (tagArtworks.length > 0) {
             const combinedStories = tagArtworks.map((a) => a.story_caption).filter(Boolean).join('\n\n');
@@ -473,7 +561,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
             };
         })
         .filter((x) => Boolean(x.visual_prompt))
-        .slice(0, Math.max(8, Number(fallbackCount) || 1));
+        .slice(0, maxSlots);
 
     if (cleanArtworks.length === 0) {
         throw new Error('ИИ не вернул визуальный промпт. Откройте Инспектор для проверки ответа.');
@@ -736,7 +824,7 @@ export function sanitizeGroupRecordForSettingsDiet(g) {
 export function isEligibleForComicAutoContinuity(g, root = null) {
     if (!g || g.allowCharacters === false) return false;
     const k = String(g.kind || '');
-    if (k === 'comic' || k === 'scene' || k === 'character' || k === 'sillyimages_import') return true;
+    if (k === 'comic' || k === 'scene' || k === 'portrait' || k === 'character' || k === 'sillyimages_import') return true;
     if (k === 'item' || k === 'map' || k === 'location') return false;
     if (g.isComic) return true;
     if (k.startsWith('custom:')) {

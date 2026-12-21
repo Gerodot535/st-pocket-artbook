@@ -211,12 +211,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.7.1-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.0-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.7.1-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.7.1-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.7.1-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.7.1-beta'));
+    assert.equal(manifest.version, '1.8.0-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.0-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.0-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.0-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -243,9 +243,9 @@ await test('16. Pure Scene mode (1 frame) is full-bleed CG, neither comic nor co
     assert.match(t.user, /NOT a comic page and NOT a concept reference sheet/);
 });
 
-await test('17. Pure Scene mode (multi-frame) requests distinct camera angles and beats', () => {
+await test('17. Pure Scene mode (multi-frame) requests distinct scene moments without forcing camera angles', () => {
     const t = buildInstantArtbookTask({ actionKind: 'scene', artCount: 3 });
-    assert.match(t.user, /series of 3 distinct cinematic camera angles/);
+    assert.match(t.user, /series of 3 distinct scene illustrations/);
 });
 
 await test('18. Character Concept Art defaults to textless, no story, and 100% anchor-free creative freedom', () => {
@@ -304,11 +304,11 @@ await test('27. Uninhabited mode: Map enforces strict no-characters rule', () =>
     assert.match(t.user, /STRICT NO-CHARACTERS RULE/);
 });
 
-await test('28. Comic preset Bara & all 6 comic formats mandate visual_prompt integration', () => {
+await test('28. Comic preset Bara & all 6 comic formats encourage creative visual_prompt integration without rigid panel counts', () => {
     assert.equal(COMIC_PRESET_OPTIONS.length, 6);
     for (const cp of COMIC_PRESET_OPTIONS) {
         const rules = buildComicFormatRules(cp.id, 'Extra dynamic');
-        assert.match(rules, /MANDATORY VISUAL PROMPT INTEGRATION/);
+        assert.match(rules, /VISUAL PROMPT INTEGRATION/);
         assert.match(rules, /USER GLOBAL COMIC PREFERENCE: Extra dynamic/);
     }
     const bara = buildComicFormatRules('bara');
@@ -905,8 +905,9 @@ await test('76. ALL_MODES_ROUTING_VERIFIED: Every builtin mode, all 6 comic pres
         for (const task of [viaActionKind, viaKindAlias]) {
             assert.ok(!task.user.includes('PURE CINEMATIC SCENE ILLUSTRATION'), 'Comic preset must NEVER fall back to Pure Scene!');
             assert.ok(task.user.includes('MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS'));
-            assert.ok(task.user.includes('VISIBLE DRAWN SPEECH BUBBLES ARE MANDATORY'));
+            assert.ok(task.user.includes('VISIBLE DRAWN SPEECH BUBBLES'));
             assert.ok(task.user.includes('Panel 1:'));
+            assert.ok(!/3-5 varied panels|3-6 varied dynamic panels/i.test(task.user), 'Must NOT hardcode panel count!');
         }
     }
     for (const cKind of ['character', 'item', 'location', 'map']) {
@@ -1059,7 +1060,7 @@ await test('79. Ordered 3-Step Start Page (Step 1 Text AI -> Step 2 Chat Memory 
     assert.ok(views.sub_art_workshop.includes('Текст на рисунках: По языку чата (Авто)'));
 
     const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
-    assert.ok(entrySrc.includes('Разово изменить параметры (стиль, формат, герои, сюжет)'), 'Chat launch card must tuck one-off overrides under a calm spoiler');
+    assert.ok(entrySrc.includes('Доп. настройки (стиль, формат, чат, уточнялки)'), 'Chat launch card must tuck one-off overrides under a calm spoiler');
     assert.ok(entrySrc.includes('data-pa-pop-abpreset="1"'), 'Chat popover top bar must allow 1-tap Artbook Preset switching');
 });
 
@@ -1312,5 +1313,211 @@ await test('85. Variant 1B: Clean book illustration card in chat with corner men
     assert.ok(!entrySrc.includes('data-pa="set-story"'), 'Legacy duplicate story toggle in popover must be removed');
 });
 
-console.log(`\nAll ${passed}/85 Pocket Artbook v1.7.1-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 85, 'Must run all 85 tests');
+await test('86. Off-plot mode (Вне сюжета) & honest 0 chat messages omit chat history while keeping cast definitions', () => {
+    const tOff = buildInstantArtbookTask({ actionKind: 'scene', sceneScope: 'off_plot', artCount: 6, sceneContext: '' });
+    assert.match(tOff.user, /OFF-PLOT \/ STANDALONE WITH CAST/i);
+    assert.equal(tOff.count, 6, 'Must support custom photo counts above 4 (up to 12)');
+    assert.equal(tOff.isArtPlusStory, false);
+
+    setTestTavernContext(SAMPLE_PRESET_CTX);
+    try {
+        const zeroRes = collectHonestSceneContext(11, { messageCount: 0, transportMode: 'json_schema', hideScenarioDef: true });
+        assert.equal(zeroRes.messagesIncluded, 0, 'messageCount: 0 must include 0 chat messages');
+        assert.ok(!zeroRes.sceneText.includes('Реплика #'), 'Zero messages must not leak chat history');
+        assert.ok(zeroRes.sceneText.includes('Могучий борец.'), 'Cast definitions must still be preserved');
+        assert.ok(!zeroRes.sceneText.includes('Термы Рима.'), 'Scenario should be hidden when requested in off-plot');
+
+        const allRes = collectHonestSceneContext(11, { messageCount: 'all', transportMode: 'json_schema' });
+        assert.ok(allRes.messagesIncluded >= 10, 'messageCount: all must include full chat history');
+    } finally {
+        setTestTavernContext(null);
+    }
+});
+
+await test('87. Resilient [[PA_ART]] tag parser preserves all 4 slots even with unclosed/numbered tags or multiple prompts', () => {
+    const unclosedFour = [
+        '[[PA_TITLE]]Серия из 4 кадров[[/PA_TITLE]]',
+        '[[PA_ART]]\n[[PA_CAPTION]]Кадр 1[[/PA_CAPTION]]\n[[PA_PROMPT]]First rich scene prompt[[/PA_PROMPT]]',
+        '[[PA_ART]]\n[[PA_CAPTION]]Кадр 2[[/PA_CAPTION]]\n[[PA_PROMPT]]Second rich scene prompt[[/PA_PROMPT]]\n[[/PA_ART]]',
+        '[[PA_ART 3]]\n[[PA_CAPTION]]Кадр 3[[/PA_CAPTION]]\n[[PA_PROMPT]]Third rich scene prompt[[/PA_PROMPT]]',
+        '[[PA_ART_4]]\n[[PA_CAPTION]]Кадр 4[[/PA_CAPTION]]\n[[PA_PROMPT]]Fourth rich scene prompt[[/PA_PROMPT]]\n[[/PA_ART_4]]',
+    ].join('\n');
+    const parsed4 = parseResilientBatchJson(unclosedFour, 4);
+    assert.equal(parsed4.artworks.length, 4, 'All 4 slots must be parsed even when closing tags are omitted or numbered');
+    assert.equal(parsed4.artworks[2].visual_prompt, 'Third rich scene prompt');
+    assert.equal(parsed4.artworks[3].visual_prompt, 'Fourth rich scene prompt');
+});
+
+await test('88. Concept button reference architect defaults to 100% English & 5-10 dynamic design categories', () => {
+    const tRef = buildUniversalCustomButtonPromptTask('Сделай анкету героя как на примере', 'concept', 'auto', 'auto', { hasReferenceImage: true });
+    assert.equal(tRef.targetLang, 'en', 'Custom button prompt must default to English even when wish is in Russian');
+    assert.match(tRef.system, /5 to 10 clearly titled, numbered categories/i);
+    assert.match(tRef.system, /FULL-SCALE ANTI-MINIATURE MANDATE/i);
+    assert.match(tRef.system, /STRICTLY 100% ENGLISH/i);
+});
+
+await test('89. Verbatim readable on-art text mandate for articles, encyclopedias & infographics', () => {
+    const tArticle = buildInstantArtbookTask({
+        actionKind: 'scene',
+        onArtLanguage: 'ru',
+        userRefinement: 'Напиши читаемую статью и энциклопедическую сводку на русском прямо на арте',
+    });
+    assert.match(tArticle.user, /VERBATIM READABLE TEXT MANDATE/i);
+    assert.match(tArticle.user, /EXACT VERBATIM words/i);
+    assert.ok(!tArticle.user.includes('STRICTLY DISABLED'), 'Article request in user refinement must allow on-art text');
+});
+
+await test('90. Custom concept blueprint in auto mode preserves full-scale poster execution without shrinking', () => {
+    const tBp = buildInstantArtbookTask({
+        actionKind: 'custom',
+        conceptDensity: 'auto',
+        customButton: {
+            id: 'bp1',
+            name: 'Анкета',
+            buttonType: 'concept',
+            conceptMode: 'auto',
+            conceptTextMode: 'auto',
+            prompt: '1. LAYOUT & GRID: Full-bleed poster.\n2. PROFILE CARDS & TYPOGRAPHY: Crisp bio cards with headers.',
+        },
+    });
+    assert.match(tBp.user, /CUSTOM CONCEPT BLUEPRINT EXECUTION/i);
+    assert.match(tBp.user, /VERBATIM READABLE TEXT MANDATE/i, 'Concept button with typography/profile cards must keep text enabled in auto mode');
+});
+
+await test('91. Chat UI moves modes & heroes outside spoiler, supports custom photo count, and prevents duplicate loading bars', () => {
+    const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    assert.ok(entrySrc.includes('data-pa-custom-artcnt="1"'), 'Must include custom photo count input');
+    assert.ok(entrySrc.includes('data-sc="off_plot"'), 'Must include Off-Plot (Вне сюжета) mode button');
+    assert.ok(entrySrc.includes('isBatchRunningThisGroup'), 'Must prevent duplicate slot status card while batch card is active');
+    assert.ok(entrySrc.includes('Что такое промпт уточнения и как он работает'), 'Must include detailed Refining Prompts guide');
+    assert.ok(!entrySrc.includes('<span class="pa-pop-lbl">Шт.:</span>'), 'Awkward "Шт.:" label must be replaced with "Фото:"');
+});
+
+await test('92. Carbon Audit: Builtin Portrait mode, zero forced camera angles, unrestricted Special grids/categories, unclosed [[PA_PROMPT]] recovery & live max_tokens preservation', () => {
+    const tPortrait = buildInstantArtbookTask({ actionKind: 'portrait', artCount: 2, sceneScope: 'off_plot' });
+    assert.match(tPortrait.user, /SUBJECT: CHARACTER PORTRAIT/i);
+    assert.ok(!/camera angle|viewing height/i.test(tPortrait.user), 'Must NEVER force camera angles or viewing height on the model!');
+
+    const tComic = buildInstantArtbookTask({ actionKind: 'comic', comicPreset: 'manhwa', recentLayouts: ['old layout 1'] });
+    assert.ok(!/camera angle|viewing height/i.test(tComic.user), 'Comic mode must NEVER force camera angles that break character staging!');
+    assert.ok(!tComic.user.includes('old layout 1'), 'Comic mode must NOT inject layout ban lists that distort natural panel staging');
+
+    const tSpec = buildUniversalCustomButtonPromptTask('Сетка из 6 карточек воспоминаний и предметов', 'special', 'auto', 'en');
+    assert.match(tSpec.system, /FREEFORM SPECIAL \/ UNRESTRICTED FORMAT/i);
+    assert.match(tSpec.system, /5-8 structured numbered design categories/i);
+
+    // Unclosed 4th [[PA_PROMPT]] recovery
+    const truncated4 = [
+        '[[PA_TITLE]]Четыре кадра[[/PA_TITLE]]',
+        '[[PA_ART]][[PA_PROMPT]]Frame one full english prompt[[/PA_PROMPT]][[/PA_ART]]',
+        '[[PA_ART]][[PA_PROMPT]]Frame two full english prompt[[/PA_PROMPT]][[/PA_ART]]',
+        '[[PA_ART]][[PA_PROMPT]]Frame three full english prompt[[/PA_PROMPT]][[/PA_ART]]',
+        '[[PA_ART]][[PA_CAPTION]]Кадр 4[[/PA_CAPTION]][[PA_PROMPT]]Frame four unclosed english prompt at end of stream',
+    ].join('\n');
+    const parsedTrunc = parseResilientBatchJson(truncated4, 4);
+    assert.equal(parsedTrunc.artworks.length, 4, 'Unclosed 4th [[PA_PROMPT]] must still be recovered cleanly');
+
+    const runnerSrc = fs.readFileSync(path.join(ROOT, 'modules/pab_llm_runner.js'), 'utf8');
+    assert.ok(runnerSrc.includes('reqData.max_tokens = liveUserMaxTokens;'), 'Live user Max Response Length (e.g. 15000) must be preserved AFTER presetToGeneratePayload');
+});
+
+await test('93. Future-Proof 16K & nano-banana-3 Resolution Pass-Through: zero static whitelist clipping & 100% custom profile field preservation', async () => {
+    const { resolveIsolatedImageConfig, classifySillyImagesGeminiModel, getSillyImagesGeminiCaps } = await import('../modules/pab_art_engine.js');
+
+    // 1. nano-banana-3 / gemini-4 must NEVER be downgraded to legacy gemini-2.5-flash-image with null imageSizes!
+    assert.equal(classifySillyImagesGeminiModel('gemini-nano-banana-3'), 'gemini-3.1-flash-image');
+    assert.equal(classifySillyImagesGeminiModel('gemini-4-image-ultra'), 'gemini-3.1-flash-image');
+    const nb3Caps = getSillyImagesGeminiCaps('gemini-nano-banana-3');
+    assert.ok(Array.isArray(nb3Caps.imageSizes) && nb3Caps.imageSizes.includes('2K'), 'nano-banana-3 must preserve 2K/4K imageSizes');
+    assert.equal(nb3Caps.maxReferences, 14);
+
+    // 2. Tomorrow's arbitrary 16K model & custom provider fields pass through resolveIsolatedImageConfig 100% intact
+    const futureResolved = resolveIsolatedImageConfig({
+        enabled: true,
+        apiType: 'gemini',
+        apiKey: 'sk-future',
+        endpoint: 'https://future-art.example/v1',
+        model: 'hui-nyan-16k-ultra',
+        imageSize: '16K',
+        huiNyanSuperResolution: '16K-HDR',
+        customSamplerPreset: 'ultra_crisp',
+        connectionProfiles: [
+            {
+                id: 'p_future',
+                name: 'Future 16K',
+                apiType: 'gemini',
+                apiKey: 'sk-future',
+                endpoint: 'https://future-art.example/v1',
+                model: 'hui-nyan-16k-ultra',
+                imageSize: '16K',
+                huiNyanSuperResolution: '16K-HDR',
+                customSamplerPreset: 'ultra_crisp',
+            },
+        ],
+        activeConnectionProfileId: 'p_future',
+    });
+    assert.equal(futureResolved.imageSize, '16K', 'Must preserve 16K without snapping back to 1K');
+    assert.equal(futureResolved.huiNyanSuperResolution, '16K-HDR', 'Must pass through unknown future profile fields untouched');
+    assert.equal(futureResolved.customSamplerPreset, 'ultra_crisp');
+});
+
+await test('94. Concept No-Numbering toggle, Block Count + asterisk tip, and optional context chat messages in Off-Plot mode', () => {
+    const tNoNum = buildInstantArtbookTask({
+        actionKind: 'character',
+        conceptNumbering: 'no_numbers',
+        conceptBlockCount: 25,
+    });
+    assert.match(tNoNum.user, /STRICT NO-NUMBERING RULE/i);
+    assert.match(tNoNum.user, /approximately 25 distinct visual blocks/i);
+
+    const tNum = buildInstantArtbookTask({
+        actionKind: 'item',
+        conceptNumbering: 'numbered',
+        conceptBlockCount: 12,
+    });
+    assert.match(tNum.user, /SEQUENTIAL NUMBERING RULE/i);
+    assert.match(tNum.user, /approximately 12 distinct visual blocks/i);
+
+    const tOffWithCtx = buildInstantArtbookTask({
+        actionKind: 'scene',
+        sceneScope: 'off_plot',
+        sceneContext: '[Chat Message #1 - Hero]: Недавно шутили про шашлык на пляже.',
+    });
+    assert.match(tOffWithCtx.user, /STRICTLY as helpful background context/i);
+
+    const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    assert.ok(entrySrc.includes('data-pa="set-pop-cnum"'), 'In-chat popover must expose Concept Numbering toggle');
+    assert.ok(entrySrc.includes('Как заполнить концепт-арт'), 'In-chat popover must tuck concept help under [?] spoiler at the bottom');
+});
+
+await test('95. Comic & Preset Override free the AI to write lively player/user persona dialogue independent of RP preset anti-godmodding rules', () => {
+    const tComic = buildInstantArtbookTask({
+        actionKind: 'comic',
+        comicPreset: 'manhwa',
+        userName: 'Геродот',
+        charName: 'Лев',
+        transportMode: 'prefill_user_msg',
+    });
+    assert.match(tComic.user, /including the player persona \("Геродот"\)/i);
+    assert.match(tComic.user, /rather than a silent bystander/i);
+    assert.match(tComic.presetCorrectionPrompt, /CREATIVE FREEDOM FOR PLAYER \/ USER DIALOGUE & ACTING/i);
+});
+
+await test('96. Speaker bubble 1-3 word visual appearance tags & Step-3-only Style Order toggle (Style -> Prompt default vs Prompt -> Style at end)', () => {
+    const tComic = buildInstantArtbookTask({
+        actionKind: 'comic',
+        comicPreset: 'manhwa',
+        charName: 'Горо',
+        userName: 'Альберт',
+    });
+    assert.match(tComic.user, /1-3 word distinctive visual tag/i);
+    assert.match(tComic.user, /SPEAKER BUBBLE TAIL ANCHORING/i);
+    assert.match(tComic.user, /never attaches the bubble tail to the listener being addressed/i);
+
+    const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    assert.ok(entrySrc.includes('data-ps="set-styleorder"'), 'Step 3 must expose explicit Style -> Prompt vs Prompt -> Style toggle');
+    assert.ok(!entrySrc.includes('data-pa="set-pop-styleorder"'), 'Style order toggle must live ONLY in Step 3');
+});
+
+console.log(`\nAll ${passed}/96 Pocket Artbook v1.8.0-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 96, 'Must run all 96 tests');
