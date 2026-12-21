@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.0-beta-mxxgf578';
+} from './modules/pab_core_utils.js?v=1.8.0-beta-mxxgvj7i';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.0-beta-mxxgf578';
+} from './modules/pab_art_engine.js?v=1.8.0-beta-mxxgvj7i';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.0-beta-mxxgf578';
+} from './modules/pab_llm_runner.js?v=1.8.0-beta-mxxgvj7i';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +35,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.0-beta-mxxgf578';
+} from './modules/pa_prompts.js?v=1.8.0-beta-mxxgvj7i';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -60,7 +60,7 @@ import {
     syncAlbumAndChatGroup as syncAlbumAndChatGroupCore,
     deleteGroupEverywhere as deleteGroupEverywhereCore,
     importUnindexedSillyImagesFromChatToAlbum as importSiArtsCore,
-} from './modules/pa_runtime_helpers.js?v=1.8.0-beta-mxxgf578';
+} from './modules/pa_runtime_helpers.js?v=1.8.0-beta-mxxgvj7i';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -1775,8 +1775,10 @@ function mountSingleBotMessage(mesEl) {
                                             </div>
                                             <div style="display:flex;flex-direction:column;gap:5px;width:100%">
                                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                                                    <span class="pa-pop-lbl">Нумерация деталей:</span>
-                                                    <button type="button" class="pa-q-inline-btn ${isCnumHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cnum" title="Что такое нумерация и зачем эта кнопка">${ICONS.help}<span>[?] Зачем нумерация?</span></button>
+                                                    <span style="display:inline-flex;align-items:center;gap:6px">
+                                                        <span class="pa-pop-lbl">Нумерация на листе:</span>
+                                                        <button type="button" class="pa-q-btn ${isCnumHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cnum" title="Подсказка о нумерации">${ICONS.help}</button>
+                                                    </span>
                                                 </div>
                                                 <div class="ps-seg ps-seg-3" style="width:100%">
                                                     <button type="button" class="ps-seg-btn ${curNumMode === 'auto' ? 'ps-on' : ''}" data-pa="set-pop-cnum" data-val="auto">Нумерация: Авто</button>
@@ -1785,15 +1787,15 @@ function mountSingleBotMessage(mesEl) {
                                                 </div>
                                                 ${isCnumHelpOn ? `
                                                     <div class="pa-q-box">
-                                                        <strong>Что такое нумерация и зачем эта кнопка?</strong> При рисовании концепт-артов ИИ очень часто по привычке сам ставит цифры <em>1, 2, 3</em> или <em>#01, #02</em> возле каждой вещи, эмоции и детали. Эта кнопка позволяет в одно касание убрать любые лишние цифры с рисунка (<strong>«Без нумерации»</strong>), специально попросить пронумерованный разбор (<strong>«С нумерацией»</strong>) или оставить выбор за ИИ (<strong>«Авто»</strong>).
+                                                        Управляет порядковыми номерами возле элементов концепт-арта. Нейросети нередко сами подписывают детали цифрами (<em>01, 02, 03</em>): режим <strong>«Без нумерации»</strong> полностью убирает цифры для чистого художественного листа, <strong>«С нумерацией»</strong> выстраивает аккуратный пронумерованный разбор, а <strong>«Авто»</strong> оставляет решение за ИИ.
                                                     </div>
                                                 ` : ''}
                                             </div>
                                             <div style="display:flex;flex-direction:column;gap:5px;width:100%">
                                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;width:100%">
-                                                    <span style="display:inline-flex;align-items:center;gap:6px">
+                                                    <span style="display:inline-flex;align-items:center;gap:5px">
                                                         <span class="pa-pop-lbl">Блоков:</span>
-                                                        <button type="button" class="pa-q-inline-btn ${isCblkHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cblk" title="Что такое блок в концепт-артах">${ICONS.help}<span>* Что такое блок?</span></button>
+                                                        <button type="button" class="pa-q-btn ${isCblkHelpOn ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_cblk" title="Что такое блоки на концепт-арте">${ICONS.help}</button>
                                                     </span>
                                                     <div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">
                                                         ${[0, 6, 12, 20, 30].map((n) => `
@@ -1804,7 +1806,7 @@ function mountSingleBotMessage(mesEl) {
                                                 </div>
                                                 ${isCblkHelpOn ? `
                                                     <div class="pa-q-box">
-                                                        <strong>Что такое блок и почему мы так назвали?</strong> <strong>Блок</strong> — это количество отдельных деталей, ракурсов, предметов, эмоций или карточек, которые будут изображены на изображении концепт-арта. Мы назвали их «блоками», потому что вёрстка листа бывает разной (где-то витрина одежды и оружия, а где-то сценки и крупные планы) — так одним числом проще всего задать насыщенность рисунка деталями. В режиме <strong>«Авто»</strong> ИИ сам выберет гармоничное количество.
+                                                        <strong>Блок</strong> — отдельная смысловая единица на листе концепт-арта: ракурс, деталь гардероба, предмет, эмоция, мини-сценка или информационная карточка. Параметр задаёт общую насыщенность иллюстрации деталями независимо от выбранной вёрстки. В режиме <strong>«Авто»</strong> ИИ сам подбирает гармоничное количество элементов под задумку.
                                                     </div>
                                                 ` : ''}
                                             </div>
@@ -1906,12 +1908,11 @@ function mountSingleBotMessage(mesEl) {
                                         `;
                                     }).join('')}
                                     <button type="button" class="pa-mini-btn" data-pa="open-ref-manager">${ICONS.pen}<span>Промпты уточнения</span></button>
-                                    <button type="button" class="pa-q-inline-btn ${runtime.popOpenHelpId === 'pop_refhelp' ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_refhelp">${ICONS.help}<span>[?] Что такое промпт уточнения?</span></button>
+                                    <button type="button" class="pa-q-btn ${runtime.popOpenHelpId === 'pop_refhelp' ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_refhelp" title="Что такое промпт уточнения">${ICONS.help}</button>
                                 </div>
                                 ${runtime.popOpenHelpId === 'pop_refhelp' ? `
                                     <div class="pa-q-box">
-                                        <strong>Промпт уточнения</strong> — это постоянные правила режиссуры для Текстового ИИ (высший приоритет): ракурс, свет, эпоха, атмосфера, подача или цензура. Они идут строго в Текстового ИИ и мягко перебивают стандартные привычки Артбука.<br/>
-                                        <strong>Стилизация</strong> (выше в списке) отвечает за саму технику рисования в генераторе картинок (кисти, аниме, масло, комикс).
+                                        <strong>Промпт уточнения</strong> — постоянное правило режиссуры для Текстового ИИ (высший приоритет): ракурс, освещение, эпоха, атмосфера, подача или ограничения. Оно направляет именно сборку сцены, тогда как <strong>Стиль</strong> выше отвечает за художественную технику самого арт-генератора.
                                     </div>
                                 ` : ''}
                             </div>
@@ -1919,12 +1920,11 @@ function mountSingleBotMessage(mesEl) {
 
                         ${(['character', 'item', 'location', 'map'].includes(pending.kind) || (pending.customBtnId && ['concept', 'special'].includes(root.customButtons.find((x) => x.id === pending.customBtnId)?.buttonType || 'special'))) ? `
                             <div style="display:flex;flex-direction:column;gap:5px;width:100%">
-                                <button type="button" class="pa-q-inline-btn ${runtime.popOpenHelpId === 'pop_conceptfill' ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_conceptfill" style="align-self:flex-start">${ICONS.help}<span>[?] Как заполнить концепт-арт</span></button>
+                                <button type="button" class="pa-q-inline-btn ${runtime.popOpenHelpId === 'pop_conceptfill' ? 'pa-on' : ''}" data-pa="toggle-pop-help" data-hid="pop_conceptfill" style="align-self:flex-start">${ICONS.help}<span>Как заполнить концепт-арт</span></button>
                                 ${runtime.popOpenHelpId === 'pop_conceptfill' ? `
                                     <div class="pa-q-box" style="display:flex;flex-direction:column;gap:5px">
-                                        <div><strong>Писать уточнение необязательно!</strong> Вы можете оставить поле пустым и сразу нажать «Нарисовать» — ИИ сам соберет лист по вашей кнопке, пресету и контексту.</div>
-                                        <div>Если вы задали число блоков и хотите направить ИИ, уточните в поле парой слов, <em>что именно</em> в них показать — например: <em>«15 разных смысловых карточек, сценок и фактов о герое»</em> или <em>«витрина из 25 отдельных предметов гардероба и оружия»</em>, чтобы ИИ не перепутал секции вёрстки с вещами.</div>
-                                        <div>Вы можете запросить вообще всё, что захотите — написанное выше это лишь пример.</div>
+                                        <div>Поле уточнения заполнять необязательно — можно оставить его пустым и сразу нажать <strong>«Нарисовать»</strong>, тогда ИИ сам соберёт концепт-лист по контексту и выбранному режиму.</div>
+                                        <div>Если вы указали точное число блоков, при желании подскажите ИИ в двух словах формат наполнения: например, <em>«смысловые карточки, сценки и факты о герое»</em> или <em>«отдельные предметы гардероба и снаряжения»</em>.</div>
                                     </div>
                                 ` : ''}
                             </div>
@@ -3209,17 +3209,17 @@ function renderSubScreenHtml(root, profInfo) {
                     `).join('')}
                 </div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                    <span class="ps-sub">Нумерация деталей на листе:</span>
+                    <span class="ps-sub">Нумерация на листе:</span>
                     ${renderHelpBtn(root, 'h_cnum')}
                 </div>
-                ${renderHelpBox(root, 'h_cnum', 'При рисовании концепт-артов ИИ очень часто по привычке сам ставит цифры 1, 2, 3 или #01, #02 возле каждой вещи, эмоции и детали. Эта настройка позволяет в одно касание убрать любые лишние цифры с рисунка («Без нумерации»), специально попросить пронумерованный разбор («С нумерацией») или оставить выбор за ИИ («Авто»).')}
+                ${renderHelpBox(root, 'h_cnum', 'Управляет порядковыми номерами возле элементов концепт-арта. Нейросети нередко сами подписывают детали цифрами (01, 02, 03): режим «Без нумерации» полностью убирает цифры для чистого художественного листа, «С нумерацией» выстраивает аккуратный пронумерованный разбор, а «Авто» оставляет решение за ИИ.')}
                 <div class="ps-seg ps-seg-3">
                     <button type="button" class="ps-seg-btn ${(cfg.conceptNumbering || 'auto') === 'auto' ? 'ps-on' : ''}" data-ps="set-cnum" data-val="auto">Нумерация: Авто</button>
                     <button type="button" class="ps-seg-btn ${cfg.conceptNumbering === 'no_numbers' ? 'ps-on' : ''}" data-ps="set-cnum" data-val="no_numbers">Без нумерации</button>
                     <button type="button" class="ps-seg-btn ${cfg.conceptNumbering === 'numbered' ? 'ps-on' : ''}" data-ps="set-cnum" data-val="numbered">С нумерацией</button>
                 </div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-                    <span class="ps-sub" style="display:inline-flex;align-items:center;gap:6px"><span>Блоков на листе (* что такое блок):</span>${renderHelpBtn(root, 'h_cblk')}</span>
+                    <span class="ps-sub" style="display:inline-flex;align-items:center;gap:6px"><span>Блоков на листе:</span>${renderHelpBtn(root, 'h_cblk')}</span>
                     <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
                         ${[0, 6, 12, 20, 30].map((n) => `
                             <button type="button" class="ps-chip ${(Number(cfg.conceptBlockCount) || 0) === n ? 'ps-on' : ''}" data-ps="set-cblk" data-n="${n}">${n === 0 ? 'Авто' : n}</button>
@@ -3227,7 +3227,7 @@ function renderSubScreenHtml(root, profInfo) {
                         <input type="number" min="1" max="80" class="ps-in" id="ps-cblk-custom" value="${(Number(cfg.conceptBlockCount) || 0) > 0 ? Math.round(Number(cfg.conceptBlockCount)) : ''}" placeholder="1-80" style="width:70px !important" />
                     </div>
                 </div>
-                ${renderHelpBox(root, 'h_cblk', 'Блок — это количество отдельных деталей, ракурсов, предметов, эмоций или карточек, которые будут изображены на изображении концепт-арта. Мы назвали их «блоками», потому что вёрстка листа бывает разной (где-то витрина одежды, а где-то сценки и крупные планы) — так одним числом проще всего задать насыщенность рисунка деталями. В режиме «Авто» ИИ сам выберет гармоничное количество.')}
+                ${renderHelpBox(root, 'h_cblk', 'Блок — отдельная смысловая единица на листе концепт-арта: ракурс, деталь гардероба, предмет, эмоция, мини-сценка или информационная карточка. Параметр задаёт общую насыщенность иллюстрации деталями независимо от выбранной вёрстки. В режиме «Авто» ИИ сам подбирает гармоничное количество элементов под задумку.')}
                 <textarea class="ps-ta" id="ps-cnote-ta" placeholder="Мои постоянные пожелания к Концепт-артам (необязательно)...">${esc(cfg.conceptCustomNote || '')}</textarea>
             </div>
         `;

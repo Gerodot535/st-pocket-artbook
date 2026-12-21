@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.8.0-beta-mxxgf578';
+} from './pab_core_utils.js?v=1.8.0-beta-mxxgvj7i';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
