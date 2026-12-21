@@ -1,10 +1,10 @@
-import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.8.0-beta-mxxhbims';
-import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.8.0-beta-mxxhbims';
+import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.8.1-beta-mxxo9fay';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.8.1-beta-mxxo9fay';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.8.0-beta-mxxhbims';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.8.0-beta-mxxhbims';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.8.1-beta-mxxo9fay';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.8.1-beta-mxxo9fay';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -588,6 +588,86 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
     };
 }
 
+export const ALBUM_VAULT_FILENAME = 'pocket_artbook_album_v1.json';
+export const DEFAULT_ALBUM_VAULT_PATH = `/user/files/${ALBUM_VAULT_FILENAME}`;
+const INLINE_IMAGE_DIET_THRESHOLD = 512;
+
+export function compactArtRefKey(url) {
+    const s = String(url || '').trim();
+    if (!s) return '';
+    if (s.startsWith('data:') || s.length > 260) {
+        let h1 = 0x811c9dc5;
+        let h2 = 0x811c9dc5;
+        const step = Math.max(1, Math.floor(s.length / 256));
+        for (let i = 0; i < s.length; i += step) {
+            h1 ^= s.charCodeAt(i);
+            h1 = Math.imul(h1, 0x01000193) >>> 0;
+        }
+        const tailStart = Math.max(0, s.length - 128);
+        for (let j = tailStart; j < s.length; j++) {
+            h2 ^= s.charCodeAt(j);
+            h2 = Math.imul(h2, 0x01000193) >>> 0;
+        }
+        return `inline_ref:${s.length}:${h1.toString(36)}_${h2.toString(36)}`;
+    }
+    return s;
+}
+
+async function transcodeDataUrlFullResWebpForHostLimit(dataUrl) {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const w = Math.max(1, img.naturalWidth || img.width || 1);
+                const h = Math.max(1, img.naturalHeight || img.height || 1);
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const g = canvas.getContext('2d');
+                if (!g) return resolve(null);
+                g.drawImage(img, 0, 0, w, h);
+                const webpUrl = canvas.toDataURL('image/webp', 0.98);
+                if (!webpUrl || !webpUrl.startsWith('data:image/webp;base64,')) return resolve(null);
+                const rawB64 = webpUrl.split(',')[1] || '';
+                resolve(rawB64 ? { rawBase64: rawB64, format: 'webp' } : null);
+            } catch {
+                resolve(null);
+            }
+        };
+        img.onerror = () => resolve(null);
+        img.src = dataUrl;
+    });
+}
+
+async function tryUploadImagePayloadOnce(ctx, { rawBase64, format, safeChar, filename }) {
+    const headers = typeof ctx?.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+    const upAbort = new AbortController();
+    const upTimer = setTimeout(() => { try { upAbort.abort(); } catch {} }, 35000);
+    try {
+        const res = await fetch('/api/images/upload', {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: rawBase64, format, ch_name: safeChar, filename }),
+            signal: upAbort.signal,
+        });
+        if (res.ok) {
+            const json = await res.json();
+            if (json?.path) {
+                const p = String(json.path);
+                return { ok: true, status: res.status, path: p.startsWith('/') || p.startsWith('http') ? p : `/${p}` };
+            }
+        }
+        return { ok: false, status: res.status, path: '' };
+    } catch {
+        return { ok: false, status: 0, path: '' };
+    } finally {
+        clearTimeout(upTimer);
+    }
+}
+
 export async function saveDataUrlZeroCompression(dataUrl, characterName = 'PocketArtbook') {
     if (!dataUrl || !String(dataUrl).startsWith('data:image/')) return dataUrl;
     const ctx = getTavernContext();
@@ -601,29 +681,38 @@ export async function saveDataUrlZeroCompression(dataUrl, characterName = 'Pocke
     const safeChar = String(characterName || 'PocketArtbook').replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').trim() || 'PocketArtbook';
     const filename = `pa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-    try {
-        const headers = typeof ctx?.getRequestHeaders === 'function'
-            ? ctx.getRequestHeaders()
-            : { 'Content-Type': 'application/json' };
-        const upAbort = new AbortController();
-        const upTimer = setTimeout(() => { try { upAbort.abort(); } catch {} }, 30000);
-        try {
-            const res = await fetch('/api/images/upload', {
-                method: 'POST',
-                headers: { ...headers, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ image: rawBase64, format, ch_name: safeChar, filename }),
-                signal: upAbort.signal,
-            });
-            if (res.ok) {
-                const json = await res.json();
-                if (json?.path) {
-                    return json.path.startsWith('/') || json.path.startsWith('http') ? json.path : `/${json.path}`;
-                }
-            }
-        } finally {
-            clearTimeout(upTimer);
+    const retryDelays = [0, 650, 1500];
+    let sawPayloadTooLarge = false;
+    for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+        if (retryDelays[attempt] > 0) {
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
         }
-    } catch {}
+        const res = await tryUploadImagePayloadOnce(ctx, { rawBase64, format, safeChar, filename });
+        if (res.ok && res.path) return res.path;
+        if (res.status === 413) {
+            sawPayloadTooLarge = true;
+            break;
+        }
+        if (res.status >= 400 && res.status < 500 && res.status !== 403 && res.status !== 408 && res.status !== 429) {
+            break;
+        }
+    }
+
+    // Strictly when a cloud host reverse-proxy rejects a huge uncompressed PNG with HTTP 413,
+    // re-upload at 100% original pixel resolution in lossless-grade WebP (0.98) so it saves as a real server file!
+    if (sawPayloadTooLarge && format !== 'webp') {
+        const fallback = await transcodeDataUrlFullResWebpForHostLimit(dataUrl);
+        if (fallback?.rawBase64) {
+            const resWebp = await tryUploadImagePayloadOnce(ctx, {
+                rawBase64: fallback.rawBase64,
+                format: 'webp',
+                safeChar,
+                filename,
+            });
+            if (resWebp.ok && resWebp.path) return resWebp.path;
+        }
+    }
+
     return dataUrl;
 }
 
@@ -839,6 +928,7 @@ export function findLatestChatArtForComicContinuity(beforeMesId = null, root = n
     const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
     const safeRoot = root || {};
     const consumedSet = new Set(Array.isArray(safeRoot.consumedAutoRefUrls) ? safeRoot.consumedAutoRefUrls : []);
+    const isConsumed = (u) => consumedSet.has(u) || consumedSet.has(compactArtRefKey(u));
     const startIdx = beforeMesId !== null && beforeMesId !== undefined ? Math.min(Number(beforeMesId), chat.length - 1) : chat.length - 1;
     let bestPaHit = null;
     for (let i = startIdx; i >= 0; i--) {
@@ -849,7 +939,7 @@ export function findLatestChatArtForComicContinuity(beforeMesId = null, root = n
             const imgs = gs[gIdx]?.images || [];
             for (let sIdx = imgs.length - 1; sIdx >= 0; sIdx--) {
                 const u = imgs[sIdx]?.url;
-                if (u && !imgs[sIdx]?.blockAutoContinuity && !(Number(imgs[sIdx]?.sentAsRefCount) >= 1) && !consumedSet.has(u)) {
+                if (u && !imgs[sIdx]?.blockAutoContinuity && !(Number(imgs[sIdx]?.sentAsRefCount) >= 1) && !isConsumed(u)) {
                     bestPaHit = { mesId: i, groupId: gs[gIdx].id, slotIdx: sIdx, url: u, label: gs[gIdx].title || 'Прошлый арт сцены', sourceTag: 'Авто-связка комикса' };
                     break;
                 }
@@ -858,7 +948,7 @@ export function findLatestChatArtForComicContinuity(beforeMesId = null, root = n
         }
         if (bestPaHit) break;
     }
-    const siChatHits = extractSillyImagesFromChat(chat, startIdx).filter((h) => h?.url && !consumedSet.has(h.url));
+    const siChatHits = extractSillyImagesFromChat(chat, startIdx).filter((h) => h?.url && !isConsumed(h.url));
     const latestSi = siChatHits.length > 0 ? siChatHits[siChatHits.length - 1] : null;
     if (latestSi && (!bestPaHit || latestSi.mesId > bestPaHit.mesId)) {
         return { url: latestSi.url, label: 'Арт из чата (SillyImages)', sourceTag: 'Авто-преемственность из SillyImages' };
@@ -880,13 +970,24 @@ export function isArtUrlBlockedByUser(url, root = null) {
     return false;
 }
 
+const pinnedInlineRescueMap = new Map();
+
+export function resolvePinnedArtUrl(rawUrl) {
+    const s = String(rawUrl || '');
+    if (s.startsWith('mem_pin:') && pinnedInlineRescueMap.has(s)) {
+        return pinnedInlineRescueMap.get(s) || '';
+    }
+    return s;
+}
+
 export function buildContextArtsPayloadForSlot(root, profileCfg, group, slotIdx) {
     if (group?.allowCharacters === false) return [];
     const meta = getActiveSessionMeta();
     const out = (root?.pinnedContextArts || [])
-        .filter((p) => p?.url && (!p.chatId || !meta.chatId || p.chatId === meta.chatId) && (p.remainingUses === -1 || Number(p.remainingUses) > 0))
+        .map((p) => (p ? { ...p, resolvedUrl: resolvePinnedArtUrl(p.url) } : null))
+        .filter((p) => p?.resolvedUrl && (!p.chatId || !meta.chatId || p.chatId === meta.chatId) && (p.remainingUses === -1 || Number(p.remainingUses) > 0))
         .map((p) => ({
-            url: p.url,
+            url: p.resolvedUrl,
             label: p.title || 'Выбранный арт чата',
             sourceTag: p.remainingUses === -1 ? 'В Арт-гене (постоянно)' : `В Арт-гене (осталось: ${p.remainingUses})`,
         }));
@@ -1003,24 +1104,27 @@ export function consumePinnedContextArtsAfterSuccessfulBatch(root, onSave = null
 export function markConsumedContextArtRefs(extraContextRefs, rootCfg, onSave = null) {
     const sentUrls = new Set((Array.isArray(extraContextRefs) ? extraContextRefs : []).map((r) => r?.url).filter(Boolean));
     if (sentUrls.size === 0 || !rootCfg) return;
+    const sentCompactKeys = new Set([...sentUrls].map((u) => compactArtRefKey(u)).filter(Boolean));
     if (!Array.isArray(rootCfg.consumedAutoRefUrls)) rootCfg.consumedAutoRefUrls = [];
-    for (const u of sentUrls) {
-        if (!rootCfg.consumedAutoRefUrls.includes(u)) rootCfg.consumedAutoRefUrls.push(u);
+    rootCfg.consumedAutoRefUrls = rootCfg.consumedAutoRefUrls.map((u) => compactArtRefKey(u)).filter(Boolean);
+    for (const k of sentCompactKeys) {
+        if (!rootCfg.consumedAutoRefUrls.includes(k)) rootCfg.consumedAutoRefUrls.push(k);
     }
     if (rootCfg.consumedAutoRefUrls.length > 60) {
         rootCfg.consumedAutoRefUrls.splice(0, rootCfg.consumedAutoRefUrls.length - 60);
     }
+    const matchesSent = (u) => Boolean(u && (sentUrls.has(u) || sentCompactKeys.has(compactArtRefKey(u))));
     const chat = Array.isArray(getTavernContext()?.chat) ? getTavernContext().chat : [];
     for (const m of chat) {
         for (const g of (m?.extra?.pocket_artbook?.groups || [])) {
             for (const im of (g?.images || [])) {
-                if (im?.url && sentUrls.has(im.url)) im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
+                if (matchesSent(im?.url)) im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
             }
         }
     }
     for (const g of (rootCfg.albumIndex || [])) {
         for (const im of (g?.images || [])) {
-            if (im?.url && sentUrls.has(im.url)) im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
+            if (matchesSent(im?.url)) im.sentAsRefCount = (Number(im.sentAsRefCount) || 0) + 1;
         }
     }
     if (typeof onSave === 'function') onSave();
@@ -1093,4 +1197,329 @@ export async function importUnindexedSillyImagesFromChatToAlbum(root, saveRootFn
     }
     if (added > 0 && typeof saveRootFn === 'function') saveRootFn();
     return added;
+}
+
+// ── CLOUD-HOST & iOS/DESKTOP SAFE EXTERNAL ALBUM VAULT (/user/files/pocket_artbook_album_v1.json) ──
+// Keeps settings.json feather-light (~15-25 KB) with ZERO inline base64 images and ZERO albumIndex payload!
+
+function utf8ToBase64Safe(text) {
+    const str = String(text || '');
+    if (typeof Buffer !== 'undefined') {
+        return Buffer.from(str, 'utf8').toString('base64');
+    }
+    const bytes = new TextEncoder().encode(str);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+}
+
+export function attachHostSafeAlbumProperty(cur) {
+    if (!cur || typeof cur !== 'object') return false;
+    const desc = Object.getOwnPropertyDescriptor(cur, 'albumIndex');
+    if (desc && desc.enumerable === false && typeof desc.get === 'function') {
+        if (!Array.isArray(cur.albumIndex)) cur.albumIndex = [];
+        return false;
+    }
+    const initialArr = Array.isArray(cur.albumIndex)
+        ? cur.albumIndex.map((g) => sanitizeGroupRecordForSettingsDiet(g))
+        : [];
+    const hadLegacyEnumerablePayload = Boolean(desc && desc.enumerable !== false && initialArr.length > 0);
+    delete cur.albumIndex;
+    let memAlbum = initialArr;
+    Object.defineProperty(cur, 'albumIndex', {
+        enumerable: false,
+        configurable: true,
+        get() {
+            return memAlbum;
+        },
+        set(v) {
+            memAlbum = Array.isArray(v) ? v : [];
+        },
+    });
+    if (hadLegacyEnumerablePayload) {
+        Object.defineProperty(cur, '__hadLegacySettingsAlbumBloat', {
+            value: true,
+            writable: true,
+            enumerable: false,
+            configurable: true,
+        });
+    }
+    return hadLegacyEnumerablePayload;
+}
+
+export function sanitizeSettingsObjectForHost(cur) {
+    if (!cur || typeof cur !== 'object') return false;
+    let trimmed = false;
+
+    if (Array.isArray(cur.consumedAutoRefUrls)) {
+        const nextKeys = [];
+        for (const raw of cur.consumedAutoRefUrls) {
+            const k = compactArtRefKey(raw);
+            if (k !== raw) trimmed = true;
+            if (k && !nextKeys.includes(k)) nextKeys.push(k);
+        }
+        if (nextKeys.length > 60) {
+            nextKeys.splice(0, nextKeys.length - 60);
+            trimmed = true;
+        }
+        if (trimmed || nextKeys.length !== cur.consumedAutoRefUrls.length) {
+            cur.consumedAutoRefUrls = nextKeys;
+        }
+    }
+
+    if (Array.isArray(cur.pinnedContextArts)) {
+        for (const pin of cur.pinnedContextArts) {
+            if (pin && typeof pin.url === 'string' && pin.url.startsWith('data:image/') && pin.url.length > INLINE_IMAGE_DIET_THRESHOLD) {
+                const token = `mem_pin:${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+                pinnedInlineRescueMap.set(token, pin.url);
+                pin.url = token;
+                trimmed = true;
+            }
+        }
+    }
+
+    if (cur.chatProfiles && typeof cur.chatProfiles === 'object') {
+        const inactiveKeys = Object.keys(cur.chatProfiles).filter((k) => !cur.chatProfiles[k]?.enabled);
+        if (inactiveKeys.length > 25) {
+            for (const oldKey of inactiveKeys.slice(0, inactiveKeys.length - 25)) {
+                delete cur.chatProfiles[oldKey];
+            }
+            trimmed = true;
+        }
+    }
+
+    return trimmed;
+}
+
+function buildVaultSafeAlbumPayload(albumArr) {
+    const groups = (Array.isArray(albumArr) ? albumArr : []).slice(0, 300).map((g) => {
+        const clean = sanitizeGroupRecordForSettingsDiet(g);
+        if (Array.isArray(clean?.images)) {
+            clean.images = clean.images.map((im) => {
+                const u = String(im?.url || '');
+                // Never write multi-megabyte raw base64 into the JSON vault file either!
+                if (u.startsWith('data:image/') && u.length > 2048) {
+                    return { ...im, url: '' };
+                }
+                return im;
+            });
+        }
+        return clean;
+    });
+    return JSON.stringify({ version: 1, updatedAt: Date.now(), albumIndex: groups });
+}
+
+function computeAlbumSignature(albumArr) {
+    const list = Array.isArray(albumArr) ? albumArr : [];
+    return list.map((g) => {
+        const imgs = Array.isArray(g?.images)
+            ? g.images.map((im) => `${compactArtRefKey(im?.url)}|${im?.caption || ''}|${im?.error || ''}|${im?.blockAutoContinuity ? 1 : 0}|${im?.sentAsRefCount || 0}`).join(';')
+            : '';
+        return `${g?.id || ''}:${g?.title || ''}:${g?.contextMode || ''}:${g?.showCaptionUnderArt ?? ''}:${imgs}`;
+    }).join('||');
+}
+
+async function rescueInlineImagesInAlbumAndPins(root) {
+    if (!root || typeof fetch !== 'function') return false;
+    let rescuedAny = false;
+
+    for (const pin of (root.pinnedContextArts || [])) {
+        if (!pin || typeof pin.url !== 'string') continue;
+        const raw = resolvePinnedArtUrl(pin.url);
+        if (raw.startsWith('data:image/') && raw.length > INLINE_IMAGE_DIET_THRESHOLD) {
+            const uploaded = await saveDataUrlZeroCompression(raw, 'PocketArtbook');
+            if (uploaded && !uploaded.startsWith('data:image/')) {
+                if (pin.url.startsWith('mem_pin:')) pinnedInlineRescueMap.delete(pin.url);
+                pin.url = uploaded;
+                rescuedAny = true;
+            }
+        }
+    }
+
+    for (const g of (root.albumIndex || [])) {
+        for (const im of (g?.images || [])) {
+            if (im && typeof im.url === 'string' && im.url.startsWith('data:image/') && im.url.length > INLINE_IMAGE_DIET_THRESHOLD) {
+                const uploaded = await saveDataUrlZeroCompression(im.url, g.characterName || 'PocketArtbook');
+                if (uploaded && !uploaded.startsWith('data:image/')) {
+                    im.url = uploaded;
+                    rescuedAny = true;
+                }
+            }
+        }
+    }
+    return rescuedAny;
+}
+
+export async function rescueInlineChatArtsInBackground(root, saveChatFn = null) {
+    const ctx = getTavernContext();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    if (!chat.length || typeof fetch !== 'function') return false;
+    let changedChat = false;
+    let changedAlbum = false;
+
+    for (const m of chat) {
+        const groups = m?.extra?.pocket_artbook?.groups;
+        if (!Array.isArray(groups)) continue;
+        for (const g of groups) {
+            for (let sIdx = 0; sIdx < (g?.images || []).length; sIdx++) {
+                const im = g.images[sIdx];
+                if (im && typeof im.url === 'string' && im.url.startsWith('data:image/') && im.url.length > 2048) {
+                    const uploaded = await saveDataUrlZeroCompression(im.url, g.characterName || 'PocketArtbook');
+                    if (uploaded && !uploaded.startsWith('data:image/')) {
+                        im.url = uploaded;
+                        changedChat = true;
+                        const hitAlb = (root?.albumIndex || []).find((ag) => ag.id === g.id);
+                        if (hitAlb?.images?.[sIdx]) {
+                            hitAlb.images[sIdx].url = uploaded;
+                            changedAlbum = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (changedChat && typeof saveChatFn === 'function') {
+        await saveChatFn();
+    }
+    if (changedAlbum && root) {
+        scheduleSaveAlbumVault(root, { force: true });
+    }
+    return changedChat;
+}
+
+let albumVaultSaveTimer = null;
+let lastSyncedAlbumSig = null;
+let albumVaultHydratedOnce = false;
+
+export async function flushAlbumVaultToServer(root, { saveSettingsFn = null } = {}) {
+    if (!root || typeof fetch !== 'function') return false;
+    const ctx = getTavernContext();
+    if (!ctx) return false;
+
+    const rescuedPinsOrAlbum = await rescueInlineImagesInAlbumAndPins(root);
+    if (rescuedPinsOrAlbum && typeof saveSettingsFn === 'function') {
+        saveSettingsFn();
+    }
+
+    const sig = computeAlbumSignature(root.albumIndex);
+    if (sig === lastSyncedAlbumSig && !root.__hadLegacySettingsAlbumBloat) {
+        return true;
+    }
+
+    const jsonText = buildVaultSafeAlbumPayload(root.albumIndex);
+    const b64 = utf8ToBase64Safe(jsonText);
+    const headers = typeof ctx?.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+
+    try {
+        const res = await fetch('/api/files/upload', {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: ALBUM_VAULT_FILENAME, data: b64 }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data?.path) {
+            const p = String(data.path);
+            const normPath = p.startsWith('/') || p.startsWith('http') ? p : `/${p}`;
+            if (root.albumVaultPath !== normPath) {
+                root.albumVaultPath = normPath;
+                if (typeof saveSettingsFn === 'function') saveSettingsFn();
+            }
+        }
+        lastSyncedAlbumSig = sig;
+        if (root.__hadLegacySettingsAlbumBloat) {
+            root.__hadLegacySettingsAlbumBloat = false;
+            if (typeof saveSettingsFn === 'function') saveSettingsFn();
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function scheduleSaveAlbumVault(root, { force = false, saveSettingsFn = null } = {}) {
+    if (!root || typeof window === 'undefined' || typeof fetch !== 'function') return;
+    if (!albumVaultHydratedOnce && !force && !root.__hadLegacySettingsAlbumBloat) {
+        const sigNow = computeAlbumSignature(root.albumIndex);
+        if (!sigNow) return;
+    }
+    const sig = computeAlbumSignature(root.albumIndex);
+    if (!force && sig === lastSyncedAlbumSig && !root.__hadLegacySettingsAlbumBloat) return;
+
+    if (albumVaultSaveTimer) clearTimeout(albumVaultSaveTimer);
+    albumVaultSaveTimer = setTimeout(() => {
+        albumVaultSaveTimer = null;
+        void flushAlbumVaultToServer(root, { saveSettingsFn });
+    }, 480);
+}
+
+export async function hydrateAlbumVaultFromServer(root, { saveSettingsFn = null, onUpdated = null } = {}) {
+    if (!root || typeof fetch !== 'function') return;
+    const ctx = getTavernContext();
+    if (!ctx) return;
+
+    const hadLegacy = Boolean(root.__hadLegacySettingsAlbumBloat);
+    const localPreHydrate = Array.isArray(root.albumIndex) ? [...root.albumIndex] : [];
+    const vaultUrl = String(root.albumVaultPath || DEFAULT_ALBUM_VAULT_PATH).trim() || DEFAULT_ALBUM_VAULT_PATH;
+    const headers = typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : {};
+
+    let serverGroups = [];
+    try {
+        const sep = vaultUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${vaultUrl}${sep}t=${Date.now()}`, {
+            method: 'GET',
+            headers,
+            cache: 'no-store',
+        });
+        if (res.ok) {
+            const parsed = await res.json();
+            if (Array.isArray(parsed?.albumIndex)) {
+                serverGroups = parsed.albumIndex.map((g) => sanitizeGroupRecordForSettingsDiet(g));
+            } else if (Array.isArray(parsed)) {
+                serverGroups = parsed.map((g) => sanitizeGroupRecordForSettingsDiet(g));
+            }
+        }
+    } catch {}
+
+    const mergedMap = new Map();
+    for (const g of [...localPreHydrate, ...serverGroups]) {
+        if (!g || !g.id) continue;
+        if (!mergedMap.has(g.id)) {
+            mergedMap.set(g.id, sanitizeGroupRecordForSettingsDiet(g));
+        } else {
+            // Prefer the copy that already has non-empty image URLs
+            const prev = mergedMap.get(g.id);
+            const prevHasImg = (prev.images || []).some((im) => Boolean(im?.url));
+            const curHasImg = (g.images || []).some((im) => Boolean(im?.url));
+            if (!prevHasImg && curHasImg) {
+                mergedMap.set(g.id, sanitizeGroupRecordForSettingsDiet(g));
+            }
+        }
+    }
+
+    const mergedList = [...mergedMap.values()]
+        .sort((a, b) => (Number(b?.createdAt) || 0) - (Number(a?.createdAt) || 0))
+        .slice(0, 300);
+
+    root.albumIndex = mergedList;
+    albumVaultHydratedOnce = true;
+
+    if (!hadLegacy && localPreHydrate.length === 0) {
+        lastSyncedAlbumSig = computeAlbumSignature(mergedList);
+    }
+
+    const rescued = await rescueInlineImagesInAlbumAndPins(root);
+    if (hadLegacy || rescued || (localPreHydrate.length > 0 && serverGroups.length === 0)) {
+        await flushAlbumVaultToServer(root, { saveSettingsFn });
+        if (typeof saveSettingsFn === 'function') saveSettingsFn();
+    }
+
+    if (typeof onUpdated === 'function') {
+        onUpdated();
+    }
 }

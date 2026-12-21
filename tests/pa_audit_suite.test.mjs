@@ -211,12 +211,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.0-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.1-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.8.0-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.0-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.0-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.0-beta'));
+    assert.equal(manifest.version, '1.8.1-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.1-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.1-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.1-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -1519,5 +1519,65 @@ await test('96. Speaker bubble 1-3 word visual appearance tags & Step-3-only Sty
     assert.ok(!entrySrc.includes('data-pa="set-pop-styleorder"'), 'Style order toggle must live ONLY in Step 3');
 });
 
-console.log(`\nAll ${passed}/96 Pocket Artbook v1.8.0-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 96, 'Must run all 96 tests');
+await test('97. Cloud-Host & iOS/Desktop Feather-Light settings.json Vault: 0-byte albumIndex in JSON.stringify(extensionSettings) & automatic base64 bloat deflation', () => {
+    const hugeFakeBase64 = `data:image/png;base64,${'Q'.repeat(120000)}`;
+    const bloatedTavernSettings = {
+        pocket_artbook: {
+            theme: 'dore',
+            consumedAutoRefUrls: [hugeFakeBase64, '/user/images/PocketArtbook/pa_ok.png'],
+            pinnedContextArts: [
+                { id: 'pin_b64', chatId: 'c1', url: hugeFakeBase64, title: 'Плащ', remainingUses: 2 },
+            ],
+            albumIndex: [
+                {
+                    id: 'legacy_alb_1',
+                    createdAt: 1700000000000,
+                    characterName: 'Лев',
+                    title: 'Старый тяжёлый арт',
+                    images: [{ url: hugeFakeBase64, caption: 'Кадр 1', prompt: 'Detailed scene' }],
+                },
+            ],
+        },
+    };
+    let saveTriggered = 0;
+    setTestTavernContext({
+        extensionSettings: bloatedTavernSettings,
+        saveSettingsDebounced: () => { saveTriggered += 1; },
+        chat: [],
+    });
+    try {
+        const audit = __testRenderAllViewsForAudit();
+        assert.ok(audit.views.home.includes('Карманный Артбук'));
+
+        const root = bloatedTavernSettings.pocket_artbook;
+        // 1. In-memory albumIndex remains 100% accessible without losing user records!
+        assert.equal(Array.isArray(root.albumIndex), true);
+        assert.equal(root.albumIndex.length, 1);
+        assert.equal(root.albumIndex[0].id, 'legacy_alb_1');
+
+        // 2. When SillyTavern serializes extensionSettings into settings.json, albumIndex & raw base64 contribute ZERO bloat!
+        const serializedSettingsJson = JSON.stringify(bloatedTavernSettings);
+        assert.equal(serializedSettingsJson.includes('QQQQQQQQQQQQ'), false, 'Zero raw base64 image data may remain inside settings.json!');
+        assert.equal(Object.prototype.propertyIsEnumerable.call(root, 'albumIndex'), false, 'albumIndex must be non-enumerable on extensionSettings');
+        assert.ok(serializedSettingsJson.length < 25000, `Serialized settings.json must be feather-light (<25 KB), got ${serializedSettingsJson.length} bytes`);
+        assert.ok(saveTriggered >= 1, 'Migrating legacy settings bloat must immediately schedule a slimmed settings.json save');
+
+        // 3. Pinned outfit reference still resolves its original lossless dataUrl in memory before background upload finishes
+        const ctxPins = audit.buildCtxArts(root, { comicAutoContinuity: false }, { allowCharacters: true, images: [] }, 0);
+        assert.equal(ctxPins.length, 1);
+        assert.equal(ctxPins[0].url, hugeFakeBase64);
+    } finally {
+        setTestTavernContext(null);
+    }
+});
+
+await test('98. Desktop custom-theme Grid/Flex anti-squish shield on .pa-mes-host & status cards', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'pa_styles.css'), 'utf8');
+    assert.match(css, /\.pa-mes-host\s*\{[\s\S]*?width:\s*100%\s*!important/);
+    assert.match(css, /\.pa-mes-host\s*\{[\s\S]*?flex:\s*0\s+0\s+100%\s*!important/);
+    assert.match(css, /\.pa-mes-host\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1\s*!important/);
+    assert.match(css, /\.pa-mes-host\s*\{[\s\S]*?writing-mode:\s*horizontal-tb\s*!important/);
+});
+
+console.log(`\nAll ${passed}/98 Pocket Artbook v1.8.1-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 98, 'Must run all 98 tests');

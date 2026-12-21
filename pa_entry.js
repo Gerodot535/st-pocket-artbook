@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.0-beta-mxxhbims';
+} from './modules/pab_core_utils.js?v=1.8.1-beta-mxxo9fay';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.0-beta-mxxhbims';
+} from './modules/pab_art_engine.js?v=1.8.1-beta-mxxo9fay';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.0-beta-mxxhbims';
+} from './modules/pab_llm_runner.js?v=1.8.1-beta-mxxo9fay';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +35,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.0-beta-mxxhbims';
+} from './modules/pa_prompts.js?v=1.8.1-beta-mxxo9fay';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -60,7 +60,15 @@ import {
     syncAlbumAndChatGroup as syncAlbumAndChatGroupCore,
     deleteGroupEverywhere as deleteGroupEverywhereCore,
     importUnindexedSillyImagesFromChatToAlbum as importSiArtsCore,
-} from './modules/pa_runtime_helpers.js?v=1.8.0-beta-mxxhbims';
+    DEFAULT_ALBUM_VAULT_PATH,
+    compactArtRefKey,
+    resolvePinnedArtUrl,
+    attachHostSafeAlbumProperty,
+    sanitizeSettingsObjectForHost,
+    scheduleSaveAlbumVault,
+    hydrateAlbumVaultFromServer,
+    rescueInlineChatArtsInBackground,
+} from './modules/pa_runtime_helpers.js?v=1.8.1-beta-mxxo9fay';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -315,6 +323,7 @@ function defaultRootConfig() {
         aiHelperPromptLang: 'en',
         pinnedContextArts: [],
         consumedAutoRefUrls: [],
+        albumVaultPath: DEFAULT_ALBUM_VAULT_PATH,
         albumIndex: [],
         recentLayouts: [],
     };
@@ -430,6 +439,7 @@ function getRootConfig() {
     const base = defaultRootConfig();
     let cur = ctx.extensionSettings[EXT_KEY];
     if (!cur || typeof cur !== 'object') {
+        attachHostSafeAlbumProperty(base);
         ctx.extensionSettings[EXT_KEY] = base;
         return ctx.extensionSettings[EXT_KEY];
     }
@@ -477,13 +487,14 @@ function getRootConfig() {
         if (cur[k] === undefined) cur[k] = v;
     }
     if (!Array.isArray(cur.pinnedContextArts)) cur.pinnedContextArts = [];
-    if (!Array.isArray(cur.albumIndex)) cur.albumIndex = [];
     if (!Array.isArray(cur.recentLayouts)) cur.recentLayouts = [];
 
-    // Automatic settings.json diet: trim legacy 40KB per-frame matchContext bloat down to <=240 chars!
+    // Automatic settings.json diet & Cloud-Host Vault migration:
+    // Detaches albumIndex from settings.json (0 bytes serialized into settings.json) & trims any inline base64 bloat!
+    const hadLegacySettingsAlbum = attachHostSafeAlbumProperty(cur);
+    let trimmedAny = sanitizeSettingsObjectForHost(cur);
     if (!cur.migratedSettingsDietV15) {
         cur.migratedSettingsDietV15 = true;
-        let trimmedAny = false;
         cur.albumIndex = cur.albumIndex.map((g) => {
             if (Array.isArray(g?.images) && g.images.some((im) => String(im?.matchContext || '').length > 240)) {
                 trimmedAny = true;
@@ -491,9 +502,14 @@ function getRootConfig() {
             }
             return g;
         });
-        if (trimmedAny && typeof ctx?.saveSettingsDebounced === 'function') {
-            ctx.saveSettingsDebounced();
-        }
+    }
+    if (hadLegacySettingsAlbum || trimmedAny) {
+        const triggerSlimSettingsSave = () => {
+            if (typeof ctx?.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+            else if (typeof ctx?.saveSettings === 'function') ctx.saveSettings();
+        };
+        triggerSlimSettingsSave();
+        scheduleSaveAlbumVault(cur, { force: true, saveSettingsFn: triggerSlimSettingsSave });
     }
 
     return cur;
@@ -522,8 +538,19 @@ function getActiveProfile(root = getRootConfig()) {
 }
 function saveRootConfig() {
     const ctx = getTavernContext();
-    if (typeof ctx?.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
-    else if (typeof ctx?.saveSettings === 'function') ctx.saveSettings();
+    const root = ctx?.extensionSettings?.[EXT_KEY];
+    if (root && typeof root === 'object') {
+        attachHostSafeAlbumProperty(root);
+        sanitizeSettingsObjectForHost(root);
+    }
+    const triggerSettingsSave = () => {
+        if (typeof ctx?.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+        else if (typeof ctx?.saveSettings === 'function') ctx.saveSettings();
+    };
+    triggerSettingsSave();
+    if (root && typeof root === 'object') {
+        scheduleSaveAlbumVault(root, { saveSettingsFn: triggerSettingsSave });
+    }
     syncWandStyleSelect();
 }
 
@@ -1981,7 +2008,7 @@ function mountSingleBotMessage(mesEl) {
                         const editOpen = runtime.editingSlotPromptKey === slotKey;
                         const aiOpen = runtime.aiRefineSlotKey === slotKey;
                         const storyEditOpen = runtime.openHiddenDescGroupId === slotKey;
-                        const activePin = (root.pinnedContextArts || []).find((p) => p.url && p.url === im.url && (p.remainingUses === -1 || p.remainingUses > 0));
+                        const activePin = (root.pinnedContextArts || []).find((p) => p?.url && resolvePinnedArtUrl(p.url) === im.url && (p.remainingUses === -1 || p.remainingUses > 0));
 
                         const defaultShowUnderArt = Boolean(activeGroup.sceneScope === 'new_scene' || activeGroup.isArtPlusStory);
                         const showUnderArt = activeGroup.showCaptionUnderArt !== undefined
@@ -2329,13 +2356,13 @@ function mountSingleBotMessage(mesEl) {
             const imgObj = activeGroup.images?.[sIdx];
             if (!imgObj?.url) return;
             const meta = getActiveSessionMeta();
-            root.pinnedContextArts = (root.pinnedContextArts || []).filter((p) => p.url !== imgObj.url);
+            root.pinnedContextArts = (root.pinnedContextArts || []).filter((p) => resolvePinnedArtUrl(p.url) !== imgObj.url);
             if (rawVal === 'off' || rawVal === '0') {
                 imgObj.blockAutoContinuity = true;
             } else if (rawVal === 'auto_comic') {
                 imgObj.blockAutoContinuity = false;
                 imgObj.sentAsRefCount = 0;
-                root.consumedAutoRefUrls = (root.consumedAutoRefUrls || []).filter((u) => u !== imgObj.url);
+                root.consumedAutoRefUrls = (root.consumedAutoRefUrls || []).filter((u) => u !== imgObj.url && u !== compactArtRefKey(imgObj.url));
                 if (cfg.comicAutoContinuity === false) cfg.comicAutoContinuity = true;
             } else {
                 const cnt = Number(rawVal);
@@ -4533,11 +4560,23 @@ function bootPocketArtbook() {
         return;
     }
 
-    getRootConfig();
+    const bootRoot = getRootConfig();
     void ensureLiveSillyImagesBridge();
     mountMagicWandItem();
     mountExtensionsDrawer();
     renderAllChatMessages();
+    const saveSlimFn = () => {
+        if (typeof ctx?.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
+        else if (typeof ctx?.saveSettings === 'function') ctx.saveSettings();
+    };
+    void hydrateAlbumVaultFromServer(bootRoot, {
+        saveSettingsFn: saveSlimFn,
+        onUpdated: () => {
+            renderAllChatMessages();
+            if (settingsDlg?.open) renderMainArtbookWindow();
+        },
+    });
+    void rescueInlineChatArtsInBackground(bootRoot, () => saveChatIfSameSession());
 
     document.getElementById('extensionsMenuButton')?.addEventListener('click', () => syncWandStyleSelect());
 
@@ -4577,6 +4616,7 @@ function bootPocketArtbook() {
                 runtime.slotBusyKeys.clear();
                 runtime.slotStatusByKey.clear();
                 syncWandStyleSelect();
+                void rescueInlineChatArtsInBackground(getRootConfig(), () => saveChatIfSameSession());
                 if (settingsDlg?.open) renderMainArtbookWindow();
             });
         }

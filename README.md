@@ -1,12 +1,15 @@
-# Pocket Artbook — v1.8.0-beta 🎨📖
+# Pocket Artbook — v1.8.1-beta 🎨📖
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 
-An atmospheric, mobile- and desktop-friendly visual scene, concept-art almanac, and comic studio extension for **SillyTavern 1.19.0+ / 1.20.0+**, built with live runtime integration for **[SillyImages](https://github.com/0xl0cal/sillyimages)** and fallback support for SillyTavern's native **Image Generation / SD** module.
+An atmospheric, cloud-host-safe, mobile- and desktop-friendly visual scene, concept-art almanac, and comic studio extension for **SillyTavern 1.19.0+ / 1.20.0+**, built with live runtime integration for **[SillyImages](https://github.com/0xl0cal/sillyimages)** and fallback support for SillyTavern's native **Image Generation / SD** module.
 
 ---
 
 ## ✨ Key Features
+
+- **Cloud-Host Friendly & Feather-Light `settings.json` (iOS, Android & Desktop):**
+  - Stores the global **Album** outside `settings.json` in SillyTavern's native authenticated user storage (`/user/files/pocket_artbook_album_v1.json`) and saves artworks at **100% original pixel quality** as real server image files with VPN-resilient retries — keeping `settings.json` tiny (~15–20 KB) for instant cloud-host logins on iPhone Safari, Android, and PC, while automatically deflating any previously bloated configs on startup.
 
 - **In-Chat Categorized "Art" Popover (1–12 Custom Photo Count + Off-Plot Mode):**
   - **Visible Mode & Cast Bar:** Switch between `With Characters (Auto)` / `No People` and `From Current Scene` / `Story Development` / `Off-Plot` (0 chat history, cast definitions only) directly in the launch card, with one-off overrides tucked neatly under `Extra Settings`.

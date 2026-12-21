@@ -153,14 +153,25 @@ html body #pa-zoom-dialog * {
 }
 
 /* ── IN-CHAT BOT FOOTER & CATEGORIZED POPOVER MENU ── */
+html body #chat .mes .pa-mes-host,
 .pa-mes-host {
     margin-top: 9px;
     padding-top: 8px;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
-    display: flex;
-    flex-direction: column;
+    display: flex !important;
+    flex-direction: column !important;
     gap: 8px;
     position: relative;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    flex: 0 0 100% !important;
+    align-self: stretch !important;
+    justify-self: stretch !important;
+    grid-column: 1 / -1 !important;
+    clear: both !important;
+    writing-mode: horizontal-tb !important;
+    box-sizing: border-box !important;
 }
 #chat .mes.last_mes .pa-mes-host,
 #chat .mes:last-child .pa-mes-host {
@@ -514,6 +525,9 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
 
 /* ── NEXUS-STYLE THEMED LIVE STATUS CARD & COMPACT DOCK ── */
 .pa-status-win {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     border: 1px solid var(--ps-accent-line);
     border-radius: 8px;
     background: var(--ps-card);
@@ -625,6 +639,9 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
     max-width: 96%;
 }
 .pa-status-dock {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -643,6 +660,9 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
     color: var(--ps-accent);
 }
 .pa-inline-err {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 8px 11px;
     border-radius: 8px;
     border: 1px solid rgba(212, 106, 106, 0.5);
@@ -659,6 +679,9 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
 
 /* ── RENDERED ARTWORK CARD IN CHAT (CLEAN BOOK ILLUSTRATION + CORNER DRAWER) ── */
 .pa-chat-group {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     border: 1px solid var(--ps-line-strong);
     border-radius: 8px;
     background: var(--ps-bg);
