@@ -211,12 +211,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.1-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.2-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.8.1-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.1-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.1-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.1-beta'));
+    assert.equal(manifest.version, '1.8.2-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.2-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.2-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.2-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -1579,5 +1579,77 @@ await test('98. Desktop custom-theme Grid/Flex anti-squish shield on .pa-mes-hos
     assert.match(css, /\.pa-mes-host\s*\{[\s\S]*?writing-mode:\s*horizontal-tb\s*!important/);
 });
 
-console.log(`\nAll ${passed}/98 Pocket Artbook v1.8.1-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 98, 'Must run all 98 tests');
+await test('99. Live OpenAI/Custom Pipeline & Independent Streaming Toggle across BOTH modes (zero presetToGeneratePayload stop:[] / top_k:0 pollution)', async () => {
+    const { runLlmGeneration } = await import('../modules/pab_llm_runner.js');
+    const runnerSrc = fs.readFileSync(path.join(ROOT, 'modules/pab_llm_runner.js'), 'utf8');
+    assert.equal(runnerSrc.includes('presetToGeneratePayload'), false, 'Runner must never call stale presetToGeneratePayload');
+
+    let capturedPresetReq = null;
+    setTestTavernContext({
+        mainApi: 'openai',
+        chatCompletionSettings: {
+            chat_completion_source: 'openai',
+            openai_model: 'gemini-4-neon-szn',
+            openai_max_tokens: 15000,
+            top_p_openai: 0.95,
+            top_k_openai: 0,
+        },
+        ChatCompletionService: {
+            createRequestData: (d) => ({ ...d, stop: [], top_k: 0 }),
+            sendRequest: async (req) => {
+                capturedPresetReq = req;
+                return async function* () {
+                    yield { text: '[[PA_ART]][[PA_PROMPT]]Clean streamed prompt[[/PA_PROMPT]][[/PA_ART]]', state: {} };
+                };
+            },
+        },
+    });
+    try {
+        const res1 = await runLlmGeneration({
+            system: '',
+            user: 'Draw scene',
+            transportMode: 'prefill_user_msg',
+            stream: true,
+        });
+        assert.ok(res1.includes('Clean streamed prompt'));
+        assert.equal(capturedPresetReq.stream, true, 'Independent stream:true works in preset mode');
+        assert.equal(capturedPresetReq.stop, undefined, 'Empty stop:[] must be stripped');
+        assert.equal(capturedPresetReq.top_k, undefined, 'Unsupported top_k:0 on openai/custom must be stripped');
+        assert.equal(capturedPresetReq.max_tokens, 15000);
+
+        let capturedSchemaReq = null;
+        setTestTavernContext({
+            mainApi: 'openai',
+            chatCompletionSettings: {
+                chat_completion_source: 'custom',
+                custom_model: 'gemini-4-neon-szn',
+                openai_max_tokens: 15000,
+            },
+            ChatCompletionService: {
+                createRequestData: (d) => ({ ...d, stop: [], top_k: 0 }),
+                sendRequest: async (req) => {
+                    capturedSchemaReq = req;
+                    return async function* () {
+                        yield { text: '{"artworks":[{"visual_prompt":"Streamed schema prompt"}]}', state: {} };
+                    };
+                },
+            },
+        });
+        const res2 = await runLlmGeneration({
+            system: 'Sys',
+            user: 'Task',
+            jsonSchema: { name: 'test', schema: { type: 'object' } },
+            transportMode: 'json_schema',
+            stream: true,
+        });
+        assert.ok(res2.includes('Streamed schema prompt'));
+        assert.equal(capturedSchemaReq.stream, true, 'Independent stream:true works in json_schema mode too');
+        assert.equal(capturedSchemaReq.stop, undefined);
+        assert.equal(capturedSchemaReq.top_k, undefined);
+    } finally {
+        setTestTavernContext(null);
+    }
+});
+
+console.log(`\nAll ${passed}/99 Pocket Artbook v1.8.2-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 99, 'Must run all 99 tests');

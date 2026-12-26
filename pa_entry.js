@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.1-beta-my45c54j';
+} from './modules/pab_core_utils.js?v=1.8.2-beta-my4hn1a6';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.1-beta-my45c54j';
+} from './modules/pab_art_engine.js?v=1.8.2-beta-my4hn1a6';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.1-beta-my45c54j';
+} from './modules/pab_llm_runner.js?v=1.8.2-beta-my4hn1a6';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +35,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.1-beta-my45c54j';
+} from './modules/pa_prompts.js?v=1.8.2-beta-my4hn1a6';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -68,7 +68,7 @@ import {
     scheduleSaveAlbumVault,
     hydrateAlbumVaultFromServer,
     rescueInlineChatArtsInBackground,
-} from './modules/pa_runtime_helpers.js?v=1.8.1-beta-my45c54j';
+} from './modules/pa_runtime_helpers.js?v=1.8.2-beta-my4hn1a6';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -294,6 +294,7 @@ function createDefaultProfileData() {
         storyCaptionMode: 'off', // 'off' | 'auto' | 'on'
         defaultContextMode: 'auto', // 'auto' | 'none' | 'text_only' | 'art_only' | 'both'
         transportMode: 'prefill_user_msg',
+        enableStreaming: true,
         sendUserDef: true,
         sendCharDef: true,
         sendScenarioDef: true,
@@ -1029,7 +1030,7 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
                 hideUserDef,
                 hideCharOnlyDef,
                 hideScenarioDef: effHideScen,
-                stream: false,
+                stream: cfg.enableStreaming !== false,
                 signal: abortCtrl.signal,
             });
         } finally {
@@ -1385,7 +1386,7 @@ async function runSceneGeneration({
                 hideUserDef,
                 hideCharOnlyDef,
                 hideScenarioDef,
-                stream: false,
+                stream: cfg.enableStreaming !== false,
                 signal: abortCtrl.signal,
             });
         } finally {
@@ -2907,7 +2908,7 @@ function renderHomeDashboardHtml(root, profInfo) {
                     <div class="ps-row-ico">${ICONS.sliders}</div>
                     <div class="ps-row-text">
                         <div class="ps-row-title">Шаг 1. Текстовый ИИ (сборщик промпта)</div>
-                        <div class="ps-row-sub">${cfg.transportMode === 'json_schema' ? 'Напрямую без пресета' : 'Через мой пресет Таверны'}</div>
+                        <div class="ps-row-sub">${cfg.transportMode === 'json_schema' ? 'Напрямую без пресета' : 'Через мой пресет Таверны'} · Стриминг: ${cfg.enableStreaming !== false ? 'Вкл' : 'Выкл'}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -3016,6 +3017,7 @@ function renderSubScreenHtml(root, profInfo) {
 
     if (sub === 'transport') {
         const curEffort = cfg.reasoningEffort || 'auto';
+        const streamOn = cfg.enableStreaming !== false;
 
         return `
             ${backHeader('Шаг 1. Текстовый ИИ (сборщик промпта)')}
@@ -3029,6 +3031,14 @@ function renderSubScreenHtml(root, profInfo) {
                     <button type="button" class="ps-seg-btn ${cfg.transportMode !== 'json_schema' ? 'ps-on' : ''}" data-ps="set-trans" data-val="prefill_user_msg">Через мой пресет Таверны</button>
                     <button type="button" class="ps-seg-btn ${cfg.transportMode === 'json_schema' ? 'ps-on' : ''}" data-ps="set-trans" data-val="json_schema">Напрямую без пресета</button>
                 </div>
+
+                <label class="ps-check-row" style="margin-top:6px;padding:8px 10px">
+                    <input type="checkbox" id="ps-ext-stream-chk" ${streamOn ? 'checked' : ''} />
+                    <div style="display:flex;flex-direction:column;gap:2px">
+                        <span class="ps-check-title">Потоковый ответ ИИ (стриминг)</span>
+                        <span style="font-size:11px;color:var(--ps-muted)">Отдельная галочка только для Артбука (настройку чата Таверны не меняет). Работает в обоих режимах.</span>
+                    </div>
+                </label>
 
                 <div class="ps-card-title" style="margin-top:4px">
                     <span>Размышления ИИ</span>
@@ -3926,6 +3936,11 @@ function renderMainArtbookWindow() {
     win.querySelector('#ps-send-cdef-chk')?.addEventListener('change', (e) => { cfg.sendCharDef = Boolean(e.target.checked); syncFourDataChecks(); });
     win.querySelector('#ps-send-sdef-chk')?.addEventListener('change', (e) => { cfg.sendScenarioDef = Boolean(e.target.checked); syncFourDataChecks(); });
     win.querySelector('#ps-send-ldef-chk')?.addEventListener('change', (e) => { cfg.sendLorebooksDef = Boolean(e.target.checked); syncFourDataChecks(); });
+    win.querySelector('#ps-ext-stream-chk')?.addEventListener('change', (e) => {
+        cfg.enableStreaming = Boolean(e.target.checked);
+        saveRootConfig();
+        renderMainArtbookWindow();
+    });
 
     win.querySelector('#ps-defctx-sel')?.addEventListener('change', (e) => { cfg.defaultContextMode = e.target.value; saveRootConfig(); });
     win.querySelector('#ps-artlang-sel')?.addEventListener('change', (e) => { cfg.onArtLanguage = e.target.value; saveRootConfig(); renderMainArtbookWindow(); });
@@ -4060,7 +4075,7 @@ function renderMainArtbookWindow() {
                     visionOptional: true,
                     reasoningEffortOverride: cfg.reasoningEffort || 'auto',
                     stripActiveCharFromPreset: true,
-                    stream: false,
+                    stream: cfg.enableStreaming !== false,
                 });
             } finally {
                 setInternalArtbookRunning(false);
@@ -4205,7 +4220,7 @@ function renderMainArtbookWindow() {
                     hideUserDef: !isChatScope || cfg.sendUserDef === false,
                     hideCharOnlyDef: !isChatScope || cfg.sendCharDef === false,
                     hideScenarioDef: !isChatScope || cfg.sendScenarioDef === false,
-                    stream: false,
+                    stream: cfg.enableStreaming !== false,
                 });
             } finally {
                 setInternalArtbookRunning(false);

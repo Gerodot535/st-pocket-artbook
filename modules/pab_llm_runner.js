@@ -5,7 +5,7 @@ import {
     getTavernContext,
     lastRequestDiagnostics,
     sanitizePayloadStringForLog,
-} from './pab_core_utils.js?v=1.8.1-beta-my45c54j';
+} from './pab_core_utils.js?v=1.8.2-beta-my4hn1a6';
 
 // Macros that always represent dynamic last-message pointers (replaced by Pocket Artbook's exact N-message slice)
 const ALWAYS_CHAT_POINTER_MACRO_RE = /\{\{\s*(?:lastMessage|lastCharMessage|lastUserMessage|lastMessageId)\s*\}\}/gi;
@@ -582,6 +582,128 @@ function extractUniversalReasoningAndText(ctx, data, rawFallbackText = '') {
 
 export let lastGenerationReasoning = '';
 
+let cachedNativeOpenAiMod = undefined;
+async function loadNativeOpenAiModule() {
+    if (cachedNativeOpenAiMod !== undefined) return cachedNativeOpenAiMod;
+    if (typeof window === 'undefined') {
+        cachedNativeOpenAiMod = null;
+        return null;
+    }
+    try {
+        cachedNativeOpenAiMod = await import('/scripts/openai.js');
+    } catch {
+        cachedNativeOpenAiMod = null;
+    }
+    return cachedNativeOpenAiMod;
+}
+
+function sanitizeChatCompletionPayload(payload, liveOai = {}) {
+    if (!payload || typeof payload !== 'object') return payload;
+    if (Array.isArray(payload.stop) && payload.stop.length === 0) {
+        delete payload.stop;
+    }
+    const src = String(payload.chat_completion_source || liveOai.chat_completion_source || 'openai').trim().toLowerCase();
+    const TOP_K_SUPPORTED = new Set([
+        'claude', 'openrouter', 'makersuite', 'vertexai', 'cohere',
+        'perplexity', 'electronhub', 'chutes', 'workers_ai', 'nanogpt',
+    ]);
+    if (!TOP_K_SUPPORTED.has(src) && payload.top_k !== undefined) {
+        delete payload.top_k;
+    }
+    Object.keys(payload).forEach((k) => {
+        if (payload[k] === undefined) delete payload[k];
+    });
+    return payload;
+}
+
+async function buildLiveChatCompletionPayload({
+    ctx,
+    ccs,
+    oai,
+    messages,
+    useStream,
+    allowThoughts,
+    liveUserMaxTokens,
+    effectiveReasoningOverride,
+    schemaPayload,
+}) {
+    const activeModel = resolveActiveChatCompletionModelFromOai(oai, ctx) || undefined;
+    const oaiMod = await loadNativeOpenAiModule();
+    let reqData = null;
+    let customProviderId = null;
+
+    if (typeof oaiMod?.createGenerationParameters === 'function') {
+        const liveSettings = oaiMod.oai_settings || oai || {};
+        const modelToUse = (typeof oaiMod.getChatCompletionModel === 'function' ? oaiMod.getChatCompletionModel(liveSettings) : '') || activeModel;
+        const genType = useStream ? 'normal' : 'quiet';
+        const built = await oaiMod.createGenerationParameters(liveSettings, modelToUse, genType, messages, {
+            jsonSchema: schemaPayload || null,
+        });
+        reqData = { ...(built?.generate_data || {}) };
+        customProviderId = built?.customProviderId ?? null;
+    } else {
+        reqData = {
+            messages,
+            stream: useStream,
+            chat_completion_source: oai.chat_completion_source || 'openai',
+            model: activeModel,
+            max_tokens: liveUserMaxTokens > 0 ? liveUserMaxTokens : 4096,
+            temperature: Number.isFinite(Number(oai.temp_openai)) ? Number(oai.temp_openai) : 1,
+            top_p: Number.isFinite(Number(oai.top_p_openai)) ? Number(oai.top_p_openai) : undefined,
+            frequency_penalty: Number.isFinite(Number(oai.freq_pen_openai)) ? Number(oai.freq_pen_openai) : 0,
+            presence_penalty: Number.isFinite(Number(oai.pres_pen_openai)) ? Number(oai.pres_pen_openai) : 0,
+            custom_url: oai.custom_url || undefined,
+            reverse_proxy: oai.reverse_proxy || undefined,
+            proxy_password: oai.proxy_password || undefined,
+            custom_prompt_post_processing: oai.custom_prompt_post_processing || undefined,
+            use_sysprompt: oai.use_sysprompt !== undefined ? Boolean(oai.use_sysprompt) : true,
+            reasoning_effort: oai.reasoning_effort || undefined,
+            include_reasoning: allowThoughts,
+        };
+    }
+
+    if (liveUserMaxTokens > 0) {
+        if (reqData.max_completion_tokens !== undefined) {
+            reqData.max_completion_tokens = liveUserMaxTokens;
+            delete reqData.max_tokens;
+        } else {
+            reqData.max_tokens = liveUserMaxTokens;
+        }
+        if (typeof oaiMod?.applyOpenAITokenLimit === 'function') {
+            oaiMod.applyOpenAITokenLimit(reqData, oaiMod.oai_settings || oai, liveUserMaxTokens);
+        }
+    }
+    reqData.messages = messages;
+    reqData.stream = useStream;
+    delete reqData.n;
+    if (oai.use_sysprompt !== undefined) {
+        reqData.use_sysprompt = Boolean(oai.use_sysprompt);
+    }
+    reqData.include_reasoning = allowThoughts;
+    if (effectiveReasoningOverride) {
+        reqData.reasoning_effort = effectiveReasoningOverride;
+    }
+    if (schemaPayload) {
+        reqData.json_schema = schemaPayload;
+    } else {
+        delete reqData.json_schema;
+        delete reqData.response_format;
+    }
+
+    sanitizeChatCompletionPayload(reqData, oai);
+    if (typeof ccs?.createRequestData === 'function') {
+        reqData = ccs.createRequestData(reqData);
+        sanitizeChatCompletionPayload(reqData, oai);
+    }
+
+    const readyEvt = ctx?.eventTypes?.CHAT_COMPLETION_SETTINGS_READY || ctx?.event_types?.CHAT_COMPLETION_SETTINGS_READY;
+    if (readyEvt && typeof ctx?.eventSource?.emit === 'function') {
+        await ctx.eventSource.emit(readyEvt, reqData, { customProviderId });
+        sanitizeChatCompletionPayload(reqData, oai);
+    }
+    return reqData;
+}
+
 function resolveActiveChatCompletionModelFromOai(oai = {}, ctx = null) {
     if (typeof ctx?.getChatCompletionModel === 'function') {
         try {
@@ -670,7 +792,11 @@ export async function runLlmGeneration({
     const hasAudioClips = cleanAudioUrls.length > 0;
     const hasMultimodalMedia = hasVisionImages || hasAudioClips;
 
-    if (!hasMultimodalMedia && typeof rawDataFn !== 'function' && typeof rawFn !== 'function') {
+    const hasCcsFn = Boolean(
+        ctx?.ChatCompletionService
+        && (typeof ctx.ChatCompletionService.sendRequest === 'function' || typeof ctx.ChatCompletionService.processRequest === 'function'),
+    );
+    if (!hasMultimodalMedia && !hasCcsFn && typeof rawDataFn !== 'function' && typeof rawFn !== 'function') {
         throw new Error('API генерации SillyTavern недоступно. Проверьте подключение модели.');
     }
 
@@ -884,9 +1010,15 @@ export async function runLlmGeneration({
     };
     const runPromise = (async () => {
         try {
-            if (isChatCompletion && (hasMultimodalMedia || (transportMode === 'prefill_user_msg' && ctx?.ChatCompletionService && typeof ctx.ChatCompletionService.sendRequest === 'function'))) {
-                const ccs = ctx?.ChatCompletionService;
-                if (ccs && typeof ccs.processRequest === 'function') {
+            const canUseChatCompletionService = isChatCompletion
+                && ctx?.ChatCompletionService
+                && (typeof ctx.ChatCompletionService.sendRequest === 'function' || typeof ctx.ChatCompletionService.processRequest === 'function');
+            const extStreamSetting = stream !== undefined
+                ? Boolean(stream)
+                : Boolean(ctx?.extensionSettings?.pocket_artbook?.enableStreaming);
+            if (canUseChatCompletionService && (hasMultimodalMedia || transportMode === 'prefill_user_msg' || extStreamSetting)) {
+                const ccs = ctx.ChatCompletionService;
+                if (ccs && (typeof ccs.processRequest === 'function' || typeof ccs.sendRequest === 'function')) {
                     const oai = ctx?.chatCompletionSettings || {};
                     const subParams = typeof ctx?.substituteParams === 'function'
                         ? (str) => String(ctx.substituteParams(String(str ?? '')) ?? '')
@@ -900,92 +1032,84 @@ export async function runLlmGeneration({
                                 if (m.name) out.name = m.name;
                                 return out;
                             })
-                            : [{ role: 'user', content: String(promptPayload || user) }]);
-                    const extStreamSetting = stream !== undefined
-                        ? Boolean(stream)
-                        : Boolean(ctx?.extensionSettings?.pocket_artbook?.enableStreaming);
-                    const useStream = Boolean(extStreamSetting && !hasMultimodalMedia && !schemaPayload);
+                            : [
+                                ...(sysPayload ? [{ role: 'system', content: scrubDirectPayloadLeakMacros(sysPayload, {
+                                    hideCharDefinitions: effectiveHideDefs,
+                                    hideWorldInfo: effectiveHideWi,
+                                    hideUserDef: effHideUser,
+                                    hideCharOnlyDef: effHideChar,
+                                    hideScenarioDef: effHideScen,
+                                    shieldIdentity: Boolean(stripActiveCharFromPreset),
+                                }) }] : []),
+                                { role: 'user', content: scrubDirectPayloadLeakMacros(String(promptPayload || user), {
+                                    hideCharDefinitions: effectiveHideDefs,
+                                    hideWorldInfo: effectiveHideWi,
+                                    hideUserDef: effHideUser,
+                                    hideCharOnlyDef: effHideChar,
+                                    hideScenarioDef: effHideScen,
+                                    shieldIdentity: Boolean(stripActiveCharFromPreset),
+                                }) },
+                                ...(prefillPayload ? [{ role: 'assistant', content: String(prefillPayload) }] : []),
+                            ]);
+                    const useStream = Boolean(extStreamSetting && !hasMultimodalMedia);
                     const allowThoughts = Boolean(oai.show_thoughts);
-                    const presetMgr = ctx?.getPresetManager?.('openai');
-                    const activePresetName = presetMgr?.getSelectedPresetName?.() || '';
                     const liveUserMaxTokens = Number(oai.openai_max_tokens)
                         || Number(globalThis.oai_settings?.openai_max_tokens)
                         || 0;
-                    let reqData = {
+                    const reqData = await buildLiveChatCompletionPayload({
+                        ctx,
+                        ccs,
+                        oai,
                         messages: finalMessages,
-                        stream: useStream,
-                        chat_completion_source: oai.chat_completion_source || 'openai',
-                        model: resolveActiveChatCompletionModelFromOai(oai, ctx) || undefined,
-                        max_tokens: liveUserMaxTokens > 0 ? liveUserMaxTokens : 4096,
-                        temperature: Number.isFinite(Number(oai.temp_openai)) ? Number(oai.temp_openai) : 1,
-                        custom_url: oai.custom_url || undefined,
-                        reverse_proxy: oai.reverse_proxy || undefined,
-                        proxy_password: oai.proxy_password || undefined,
-                        custom_prompt_post_processing: oai.custom_prompt_post_processing || undefined,
-                        use_sysprompt: oai.use_sysprompt !== undefined ? Boolean(oai.use_sysprompt) : true,
-                        reasoning_effort: oai.reasoning_effort || undefined,
-                        include_reasoning: allowThoughts,
-                    };
-                    if (activePresetName && typeof presetMgr?.getCompletionPresetByName === 'function' && typeof ccs.presetToGeneratePayload === 'function') {
-                        const presetObj = presetMgr.getCompletionPresetByName(activePresetName);
-                        if (presetObj) {
-                            reqData = await ccs.presetToGeneratePayload({ ...presetObj }, {}, reqData);
-                        }
-                    }
-                    if (liveUserMaxTokens > 0) {
-                        reqData.max_tokens = liveUserMaxTokens;
-                    }
-                    reqData.messages = finalMessages;
-                    reqData.stream = useStream;
-                    reqData.use_sysprompt = oai.use_sysprompt !== undefined ? Boolean(oai.use_sysprompt) : true;
-                    reqData.include_reasoning = allowThoughts;
-                    if (effectiveReasoningOverride) {
-                        reqData.reasoning_effort = effectiveReasoningOverride;
-                    }
-                    if (schemaPayload) {
-                        reqData.json_schema = schemaPayload;
-                    } else {
-                        delete reqData.json_schema;
-                        delete reqData.response_format;
-                    }
+                        useStream,
+                        allowThoughts,
+                        liveUserMaxTokens,
+                        effectiveReasoningOverride,
+                        schemaPayload,
+                    });
                     let vData;
                     try {
                         vData = await raceWithLlmTimeout(() => (
                             typeof ccs.sendRequest === 'function'
-                                ? ccs.sendRequest(
-                                    typeof ccs.createRequestData === 'function' ? ccs.createRequestData(reqData) : reqData,
-                                    false,
-                                    llmReqAbort.signal,
-                                )
+                                ? ccs.sendRequest(reqData, false, llmReqAbort.signal)
                                 : ccs.processRequest(reqData, {}, false, llmReqAbort.signal)
                         ));
                     } catch (visionErr) {
                         const vMsg = String(visionErr?.message || visionErr || '');
                         const isRateOrServerErr = /\b(401|402|403|408|429|500|502|503|504)\b|quota|rate\s*limit|timeout|aborted/i.test(vMsg);
-                        const isCapabilityReject = !isRateOrServerErr && (
-                            /\b(400|404|415|422)\b/.test(vMsg)
-                            || /image_url|audio_url|input_audio|multimodal|vision|audio|modality|media|unsupported|content.*array/i.test(vMsg)
-                        );
-                        if (hasVisionImages && visionOptional && isCapabilityReject && !cancelledLocally && !signal?.aborted && (typeof rawDataFn === 'function' || typeof rawFn === 'function')) {
-                            return await runLlmGeneration({
-                                system,
-                                user,
-                                jsonSchema,
-                                transportMode,
-                                presetCorrectionPrompt,
-                                stripActiveCharFromPreset,
-                                hideCharDefinitions: effectiveHideDefs,
-                                hideWorldInfo: effectiveHideWi,
-                                stream,
-                                reasoningEffortOverride,
-                                visionImageUrls: [],
-                                visionImageDataUrls: [],
-                                visionOptional: false,
-                                signal,
-                                timeoutMs,
-                            });
+                        if (useStream && schemaPayload && !isRateOrServerErr && !cancelledLocally && !signal?.aborted) {
+                            const retryNoStreamReq = { ...reqData, stream: false };
+                            vData = await raceWithLlmTimeout(() => (
+                                typeof ccs.sendRequest === 'function'
+                                    ? ccs.sendRequest(retryNoStreamReq, false, llmReqAbort.signal)
+                                    : ccs.processRequest(retryNoStreamReq, {}, false, llmReqAbort.signal)
+                            ));
+                        } else {
+                            const isCapabilityReject = !isRateOrServerErr && (
+                                /\b(400|404|415|422)\b/.test(vMsg)
+                                || /image_url|audio_url|input_audio|multimodal|vision|audio|modality|media|unsupported|content.*array/i.test(vMsg)
+                            );
+                            if (hasVisionImages && visionOptional && isCapabilityReject && !cancelledLocally && !signal?.aborted && (typeof rawDataFn === 'function' || typeof rawFn === 'function')) {
+                                return await runLlmGeneration({
+                                    system,
+                                    user,
+                                    jsonSchema,
+                                    transportMode,
+                                    presetCorrectionPrompt,
+                                    stripActiveCharFromPreset,
+                                    hideCharDefinitions: effectiveHideDefs,
+                                    hideWorldInfo: effectiveHideWi,
+                                    stream,
+                                    reasoningEffortOverride,
+                                    visionImageUrls: [],
+                                    visionImageDataUrls: [],
+                                    visionOptional: false,
+                                    signal,
+                                    timeoutMs,
+                                });
+                            }
+                            throw visionErr;
                         }
-                        throw visionErr;
                     }
                     if (cancelledLocally || signal?.aborted) return '';
 
