@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.2-beta-my4hn1a6';
+} from './modules/pab_core_utils.js?v=1.8.4-beta-my4y01nj';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.2-beta-my4hn1a6';
+} from './modules/pab_art_engine.js?v=1.8.4-beta-my4y01nj';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.2-beta-my4hn1a6';
+} from './modules/pab_llm_runner.js?v=1.8.4-beta-my4y01nj';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +35,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.2-beta-my4hn1a6';
+} from './modules/pa_prompts.js?v=1.8.4-beta-my4y01nj';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -68,7 +68,7 @@ import {
     scheduleSaveAlbumVault,
     hydrateAlbumVaultFromServer,
     rescueInlineChatArtsInBackground,
-} from './modules/pa_runtime_helpers.js?v=1.8.2-beta-my4hn1a6';
+} from './modules/pa_runtime_helpers.js?v=1.8.4-beta-my4y01nj';
 
 const EXT_KEY = 'pocket_artbook';
 

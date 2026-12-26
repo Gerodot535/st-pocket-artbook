@@ -193,6 +193,7 @@ export function sanitizeAspectForProvider(rawAspect = 'native', apiType = '') {
 }
 
 export const DEFAULT_IMAGE_REQUEST_TIMEOUT_MS = 480_000;
+export const DEFAULT_BODY_IDLE_TIMEOUT_MS = 75_000;
 export const MAX_IMAGE_DOWNLOAD_BYTES = 60 * 1024 * 1024;
 
 export const lastRequestDiagnostics = {
@@ -338,12 +339,17 @@ export function sanitizePayloadStringForLog(rawStr = '', maxLen = 14000) {
     return scrubPlainStringDataUrlsLinear(str, maxLen);
 }
 
-export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, externalSignal = null) {
+export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, externalSignal = null, streamOptions = null) {
     const cleanUrl = sanitizeUrlForLog(url);
     const isLocalAssetFetch = cleanUrl.startsWith('/') || /^blob:|^data:/i.test(cleanUrl);
     const isInternalCheck = isLocalAssetFetch || /\/user\/subscription$/i.test(cleanUrl);
     const startedAt = Date.now();
     const prevArtCtx = lastRequestDiagnostics.art?.artContext || null;
+    const onBodyProgress = typeof streamOptions?.onBodyProgress === 'function' ? streamOptions.onBodyProgress : null;
+    const rawIdleMs = Number(streamOptions?.bodyIdleTimeoutMs);
+    const effectiveIdleTimeout = Number.isFinite(rawIdleMs) && rawIdleMs > 0
+        ? Math.max(250, rawIdleMs)
+        : DEFAULT_BODY_IDLE_TIMEOUT_MS;
     const diagEntry = !isInternalCheck ? {
         kind: 'art',
         startedAt,
@@ -395,9 +401,95 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
         }
     };
 
-    const wrapBodyPromiseWithRemainingTimeout = (readFn, modeLabel = 'body') => {
+    const readStreamBytesWithIdleWatch = async (resp, onBytesProgress, onIdleTrigger) => {
+        if (!resp?.body || typeof resp.body.getReader !== 'function') {
+            return null;
+        }
+        const totalBytes = Math.max(0, Number(resp.headers?.get?.('content-length') || 0));
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loadedBytes = 0;
+        let meaningfulBytes = 0;
+        let idleTimer = null;
+
+        const armIdleTimer = () => {
+            if (idleTimer) clearTimeout(idleTimer);
+            const remTotal = Math.max(250, deadlineMs - Date.now());
+            const waitMs = Math.min(effectiveIdleTimeout, remTotal);
+            idleTimer = setTimeout(() => {
+                onIdleTrigger(meaningfulBytes, loadedBytes);
+            }, waitMs);
+        };
+
+        const countNonWhitespaceBytes = (u8) => {
+            let count = 0;
+            for (let i = 0; i < u8.length; i++) {
+                const b = u8[i];
+                if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d && b !== 0x00) {
+                    count++;
+                }
+            }
+            return count;
+        };
+
+        let lastUiEmitAt = 0;
+        if (onBytesProgress) {
+            try { onBytesProgress({ loadedBytes: 0, meaningfulBytes: 0, totalBytes, done: false }); } catch {}
+        }
+        armIdleTimer();
+
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength > 0) {
+                    const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+                    chunks.push(chunk);
+                    loadedBytes += chunk.byteLength;
+                    if (loadedBytes > MAX_IMAGE_DOWNLOAD_BYTES) {
+                        throw new Error('Размер потока ответа превышает допустимый лимит (60 МБ).');
+                    }
+                    const realDelta = countNonWhitespaceBytes(chunk);
+                    if (realDelta > 0) {
+                        meaningfulBytes += realDelta;
+                        armIdleTimer();
+                    }
+                    const now = Date.now();
+                    if (now - lastUiEmitAt >= 120) {
+                        lastUiEmitAt = now;
+                        if (diagEntry && diagEntry.ok !== false) {
+                            const kb = Math.floor(loadedBytes / 1024);
+                            diagEntry.status = `HTTP ${diagEntry.httpStatus} · скачано ${kb} КБ...`;
+                        }
+                        if (onBytesProgress) {
+                            try { onBytesProgress({ loadedBytes, meaningfulBytes, totalBytes, done: false }); } catch {}
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (idleTimer) clearTimeout(idleTimer);
+            try { reader.releaseLock(); } catch {}
+        }
+
+        if (onBytesProgress) {
+            try { onBytesProgress({ loadedBytes, meaningfulBytes, totalBytes, done: true }); } catch {}
+        }
+
+        const merged = new Uint8Array(loadedBytes);
+        let offset = 0;
+        for (const c of chunks) {
+            merged.set(c, offset);
+            offset += c.byteLength;
+        }
+        return merged;
+    };
+
+    const wrapBodyPromiseWithRemainingTimeout = (resp, fallbackReadFn, modeLabel = 'body') => {
         const remMs = Math.max(250, deadlineMs - Date.now());
         let bodyTimedOut = false;
+        let idleStalled = false;
+        let stalledKb = 0;
         const bodyTimer = setTimeout(() => {
             bodyTimedOut = true;
             timedOut = true;
@@ -408,20 +500,59 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
             diagEntry.status = `HTTP ${diagEntry.httpStatus} получен · скачивание потока (${modeLabel})...`;
         }
 
+        const buildBodyTimeoutMessage = () => {
+            if (idleStalled) {
+                const idleSec = Math.max(1, Math.round(effectiveIdleTimeout / 1000));
+                return `Поток кадра замер на ${idleSec} сек (получено ${stalledKb} КБ данных) — прокси держит соединение открытым без передачи изображения.`;
+            }
+            return `Превышено время ожидания потока ответа (${Math.round(effectiveTimeout / 1000)} сек) — прокси прислал HTTP ${diagEntry?.httpStatus || 200}, но завис при передаче тела кадра.`;
+        };
+
+        const executeBodyRead = async () => {
+            const bytes = await readStreamBytesWithIdleWatch(
+                resp,
+                onBodyProgress,
+                (_realBytes, rawBytes) => {
+                    idleStalled = true;
+                    stalledKb = Math.floor((Number(rawBytes) || 0) / 1024);
+                    ctl.abort();
+                },
+            );
+            if (!bytes) {
+                return await fallbackReadFn();
+            }
+            if (modeLabel === 'arrayBuffer') {
+                return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            }
+            const text = new TextDecoder('utf-8').decode(bytes);
+            if (modeLabel === 'text') return text;
+            try {
+                return JSON.parse(text);
+            } catch (parseErr) {
+                if (!text.trim()) {
+                    throw new Error('Сервер вернул пустое тело ответа (0 байт) вместо JSON изображения.');
+                }
+                const preview = text.trim().slice(0, 140);
+                throw new Error(`Некорректный JSON в потоке кадра (${Math.floor(bytes.byteLength / 1024)} КБ)${preview ? `: ${preview}` : ` (${parseErr?.message || 'parse error'})`}`);
+            }
+        };
+
         return new Promise((resolve, reject) => {
             const onTimeoutOrAbort = () => {
                 clearTimeout(bodyTimer);
                 cleanupAbortHook();
-                if (bodyTimedOut || timedOut) {
-                    const msg = `Превышено время ожидания потока ответа (${Math.round(effectiveTimeout / 1000)} сек) — прокси прислал HTTP ${diagEntry?.httpStatus || 200}, но завис при передаче тела кадра.`;
+                if (idleStalled || bodyTimedOut || timedOut) {
+                    const msg = buildBodyTimeoutMessage();
                     if (diagEntry) {
-                        diagEntry.status = `Таймаут потока (${Math.round(effectiveTimeout / 1000)}с)`;
+                        diagEntry.status = idleStalled
+                            ? `Обрыв мертвого потока (${stalledKb} КБ)`
+                            : `Таймаут потока (${Math.round(effectiveTimeout / 1000)}с)`;
                         diagEntry.ok = false;
                         diagEntry.finishedAt = Date.now();
                         diagEntry.responsePreview = msg;
                     }
                     const te = new Error(msg);
-                    te.code = 'TIMEOUT';
+                    te.code = idleStalled ? 'STREAM_STALLED' : 'TIMEOUT';
                     reject(te);
                     return;
                 }
@@ -430,7 +561,7 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
                         diagEntry.status = 'Остановлено пользователем';
                         diagEntry.ok = false;
                         diagEntry.finishedAt = Date.now();
-                    }
+                        }
                     const ae = new Error('Генерация остановлена пользователем.');
                     ae.code = 'ABORTED';
                     reject(ae);
@@ -438,7 +569,7 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
             };
 
             ctl.signal.addEventListener('abort', onTimeoutOrAbort, { once: true });
-            Promise.resolve().then(readFn).then(
+            Promise.resolve().then(executeBodyRead).then(
                 (val) => {
                     clearTimeout(bodyTimer);
                     ctl.signal.removeEventListener('abort', onTimeoutOrAbort);
@@ -460,16 +591,18 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
                     clearTimeout(bodyTimer);
                     ctl.signal.removeEventListener('abort', onTimeoutOrAbort);
                     cleanupAbortHook();
-                    if (bodyTimedOut || timedOut) {
-                        const msg = `Превышено время ожидания потока ответа (${Math.round(effectiveTimeout / 1000)} сек) — прокси прислал HTTP ${diagEntry?.httpStatus || 200}, но завис при передаче тела кадра.`;
+                    if (idleStalled || bodyTimedOut || timedOut) {
+                        const msg = buildBodyTimeoutMessage();
                         if (diagEntry) {
-                            diagEntry.status = `Таймаут потока (${Math.round(effectiveTimeout / 1000)}с)`;
+                            diagEntry.status = idleStalled
+                                ? `Обрыв мертвого потока (${stalledKb} КБ)`
+                                : `Таймаут потока (${Math.round(effectiveTimeout / 1000)}с)`;
                             diagEntry.ok = false;
                             diagEntry.finishedAt = Date.now();
                             diagEntry.responsePreview = msg;
                         }
                         const te = new Error(msg);
-                        te.code = 'TIMEOUT';
+                        te.code = idleStalled ? 'STREAM_STALLED' : 'TIMEOUT';
                         reject(te);
                         return;
                     }
@@ -512,9 +645,9 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
             statusText: resp.statusText,
             headers: resp.headers,
             url: resp.url,
-            json: () => wrapBodyPromiseWithRemainingTimeout(() => resp.json(), 'json'),
-            text: () => wrapBodyPromiseWithRemainingTimeout(() => resp.text(), 'text'),
-            arrayBuffer: () => wrapBodyPromiseWithRemainingTimeout(() => resp.arrayBuffer(), 'arrayBuffer'),
+            json: () => wrapBodyPromiseWithRemainingTimeout(resp, () => resp.json(), 'json'),
+            text: () => wrapBodyPromiseWithRemainingTimeout(resp, () => resp.text(), 'text'),
+            arrayBuffer: () => wrapBodyPromiseWithRemainingTimeout(resp, () => resp.arrayBuffer(), 'arrayBuffer'),
         };
     } catch (err) {
         clearTimeout(headerTimer);
@@ -563,8 +696,8 @@ function detectImageMimeFromBytes(bytes, headerType = '') {
     return '';
 }
 
-export async function urlToDataUrl(url, signal = null, timeoutMs = DEFAULT_IMAGE_REQUEST_TIMEOUT_MS) {
-    const res = await fetchWithTimeout(url, { cache: 'no-cache' }, timeoutMs, signal);
+export async function urlToDataUrl(url, signal = null, timeoutMs = DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, streamOptions = null) {
+    const res = await fetchWithTimeout(url, { cache: 'no-cache' }, timeoutMs, signal, streamOptions);
     if (!res.ok) {
         throw new Error(`Ошибка загрузки изображения (HTTP ${res.status}).`);
     }

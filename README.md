@@ -1,12 +1,18 @@
-# Pocket Artbook — v1.8.2-beta 🎨📖
+# Pocket Artbook — v1.8.4-beta 🎨📖
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 
-An atmospheric, cloud-host-safe, mobile- and desktop-friendly visual scene, concept-art almanac, and comic studio extension for **SillyTavern 1.19.0+ / 1.20.0+**, built with live runtime integration for **[SillyImages](https://github.com/0xl0cal/sillyimages)** and fallback support for SillyTavern's native **Image Generation / SD** module.
+An atmospheric, cloud-host-safe, mobile- and desktop-friendly visual scene, concept-art almanac, and comic studio extension for **SillyTavern 1.19.0+ / 1.20.0+**, built with universal live runtime integration for **[SillyImages](https://github.com/0xl0cal/sillyimages)** and all compatible `inline_image_gen` forks (`sillywardrobe3-0` / `Nya-Imagen`, `slayimages`, etc.), plus fallback support for SillyTavern's native **Image Generation / SD** module.
 
 ---
 
 ## ✨ Key Features
+
+- **Universal SillyImages & All Compatible Forks Support (`v1.8.4-beta`):**
+  - Automatically detects any live mounted `inline_image_gen` fork in SillyTavern (`sillywardrobe3-0` / `Nya-Imagen`, `slayimages`, `0xl0cal/sillyimages`, etc.) even when an older `third-party/sillyimages` folder is disabled, supporting split `src/providers/caps.js` modules, `VoidProvider` (`rout.my`), and `Lorebooks` + `NPC` + `Avatar Library` + `Wardrobe v4` reference catalogs.
+
+- **Live KB Download Counter & Dead-Pipe Proxy Watchdog (`v1.8.3-beta`):**
+  - Displays real-time downloaded kilobytes (`0 KB` -> `1 420 KB` -> `Unpacking frame...`) while receiving image payloads from Gemini, OpenRouter, NovelAI, xAI, OpenAI, and SD, and automatically aborts & retries stalled proxy connections (`75s` idle watchdog ignoring whitespace keep-alive drips) without interrupting genuine heavy `2K / 4K` downloads.
 
 - **Cloud-Host Friendly & Feather-Light `settings.json` (iOS, Android & Desktop):**
   - Stores the global **Album** outside `settings.json` in SillyTavern's native authenticated user storage (`/user/files/pocket_artbook_album_v1.json`) and saves artworks at **100% original pixel quality** as real server image files with VPN-resilient retries — keeping `settings.json` tiny (~15–20 KB) for instant cloud-host logins on iPhone Safari, Android, and PC, while automatically deflating any previously bloated configs on startup.

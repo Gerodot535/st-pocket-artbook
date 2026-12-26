@@ -211,12 +211,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.2-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.4-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.8.2-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.2-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.2-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.2-beta'));
+    assert.equal(manifest.version, '1.8.4-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.4-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.4-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.4-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -1651,5 +1651,79 @@ await test('99. Live OpenAI/Custom Pipeline & Independent Streaming Toggle acros
     }
 });
 
-console.log(`\nAll ${passed}/99 Pocket Artbook v1.8.2-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 99, 'Must run all 99 tests');
+// 100. Live KB download counter & Dead-Pipe Idle Watchdog (ignores proxy whitespace keep-alives)
+await test('100. fetchWithTimeout streams live KB progress and trips STREAM_STALLED on dead or whitespace-only proxy pipes', async () => {
+    const { fetchWithTimeout } = await import('../modules/pab_core_utils.js');
+    const origFetch = globalThis.fetch;
+    try {
+        // Case A: normal multi-chunk JSON download reports live KB progress and parses cleanly
+        const progressEvents = [];
+        const payloadText = JSON.stringify({ candidates: [{ content: { parts: [{ text: 'A'.repeat(4096) }] } }] });
+        const encoded = new TextEncoder().encode(payloadText);
+        globalThis.fetch = async () => ({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            headers: new Headers({ 'content-length': String(encoded.byteLength) }),
+            url: 'https://proxy.example/v1beta/models/gemini:generateContent',
+            body: new ReadableStream({
+                start(controller) {
+                    controller.enqueue(encoded.subarray(0, 2048));
+                    controller.enqueue(encoded.subarray(2048));
+                    controller.close();
+                },
+            }),
+        });
+        const okResp = await fetchWithTimeout('https://proxy.example/v1beta/models/gemini:generateContent', { method: 'POST' }, 5000, null, {
+            bodyIdleTimeoutMs: 500,
+            onBodyProgress: (ev) => progressEvents.push(ev),
+        });
+        const parsed = await okResp.json();
+        assert.equal(parsed.candidates[0].content.parts[0].text.length, 4096);
+        assert.ok(progressEvents.some((e) => e.done === true && e.loadedBytes === encoded.byteLength), 'Must emit final done progress with full byte count');
+
+        // Case B: proxy sends HTTP 200 and drips whitespace keep-alive spaces forever -> idle watchdog trips fast!
+        let dripTimer = null;
+        globalThis.fetch = async (_url, init) => ({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            headers: new Headers(),
+            url: 'https://proxy.example/v1beta/models/gemini:generateContent',
+            body: new ReadableStream({
+                start(controller) {
+                    const spaceChunk = new Uint8Array([0x20, 0x0a]);
+                    dripTimer = setInterval(() => {
+                        try { controller.enqueue(spaceChunk); } catch {}
+                    }, 40);
+                    init?.signal?.addEventListener('abort', () => {
+                        clearInterval(dripTimer);
+                        try { controller.error(new Error('Aborted')); } catch {}
+                    }, { once: true });
+                },
+                cancel() {
+                    if (dripTimer) clearInterval(dripTimer);
+                },
+            }),
+        });
+        const stalledResp = await fetchWithTimeout('https://proxy.example/v1beta/models/gemini:generateContent', { method: 'POST' }, 30000, null, {
+            bodyIdleTimeoutMs: 260,
+        });
+        let caughtErr = null;
+        try {
+            await stalledResp.json();
+        } catch (err) {
+            caughtErr = err;
+        } finally {
+            if (dripTimer) clearInterval(dripTimer);
+        }
+        assert.ok(caughtErr, 'Must abort dead/whitespace-only pipe');
+        assert.equal(caughtErr.code, 'STREAM_STALLED');
+        assert.ok(/Поток кадра замер/i.test(caughtErr.message));
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+});
+
+console.log(`\nAll ${passed}/100 Pocket Artbook v1.8.3-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 100, 'Must run all 100 tests');
