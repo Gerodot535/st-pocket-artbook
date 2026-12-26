@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.1-beta-mxxo9fay';
+} from './modules/pab_core_utils.js?v=1.8.1-beta-my45c54j';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -17,10 +17,10 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.1-beta-mxxo9fay';
+} from './modules/pab_art_engine.js?v=1.8.1-beta-my45c54j';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.1-beta-mxxo9fay';
+} from './modules/pab_llm_runner.js?v=1.8.1-beta-my45c54j';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +35,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.1-beta-mxxo9fay';
+} from './modules/pa_prompts.js?v=1.8.1-beta-my45c54j';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -68,7 +68,7 @@ import {
     scheduleSaveAlbumVault,
     hydrateAlbumVaultFromServer,
     rescueInlineChatArtsInBackground,
-} from './modules/pa_runtime_helpers.js?v=1.8.1-beta-mxxo9fay';
+} from './modules/pa_runtime_helpers.js?v=1.8.1-beta-my45c54j';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -976,6 +976,7 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
         stage: `Шаг 1/2 · Правка промпта #${slotIdx + 1}`,
         detail: 'Текстовый ИИ обновляет английский промпт по вашему пожеланию...',
     });
+    const prevRefineError = slot.error || '';
     runtime.aiRefineSlotKey = '';
     slot.error = '';
     ensureLiveStatusTicker();
@@ -1058,6 +1059,11 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
         if (!abortCtrl.signal.aborted) {
             slot.error = String(err?.message || err || 'Ошибка правки промпта с ИИ');
             await saveChatIfSameSession(startMeta.chatId);
+            await syncAlbumAndChatGroup(groupId, (g) => {
+                if (g.images?.[slotIdx]) g.images[slotIdx].error = slot.error;
+            }, startMeta.chatId);
+        } else if (!slot.url) {
+            slot.error = prevRefineError || 'Правка остановлена пользователем.';
         }
         rerenderMessageHost(mesId);
         return;
@@ -1100,12 +1106,13 @@ async function generateSingleSlotInGroup(
         stage: `${slotLabelPrefix}Подготовка холста #${slotIdx + 1}`,
         detail: 'Чтение профиля и параметров арт-генератора...',
     });
+    const prevSlotError = slot.error || '';
     slot.error = '';
     ensureLiveStatusTicker();
     rerenderMessageHost(mesId);
 
     const allowChars = group.allowCharacters !== false;
-    const framePresence = allowChars ? 'auto' : 'none';
+    const framePresence = !allowChars ? 'none' : (slot.charsInFrame || 'auto');
     let renderedOk = false;
 
     try {
@@ -1201,6 +1208,8 @@ async function generateSingleSlotInGroup(
             await syncAlbumAndChatGroup(groupId, (g) => {
                 if (g.images?.[slotIdx]) g.images[slotIdx].error = slot.error;
             }, startMeta.chatId);
+        } else if (!slot.url) {
+            slot.error = prevSlotError || 'Генерация остановлена пользователем.';
         }
     } finally {
         runtime.slotBusyKeys.delete(busyKey);
@@ -2023,13 +2032,15 @@ function mountSingleBotMessage(mesEl) {
                             ? String(im.storyCaption || (totalImgs === 1 ? (activeGroup.hiddenDescription || '') : '')).trim()
                             : '';
 
+                        const manualDraftMap = (runtime.manualPromptDraftByKey ||= new Map());
+                        const shownManualPrompt = manualDraftMap.has(slotKey) ? manualDraftMap.get(slotKey) : (im.prompt || '');
                         const manualPromptDrawerHtml = editOpen ? `
                             <div class="pa-slot-ai-drawer">
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
                                     <span class="ps-sub">Английский промпт кадра #${sIdx + 1}:</span>
                                     <button type="button" class="pa-mini-btn" data-pa="copy-slot-prm" data-sidx="${sIdx}">${ICONS.copy}<span>${runtime.copiedPromptToastKey === slotKey ? 'Скопировано' : 'Копировать'}</span></button>
                                 </div>
-                                <textarea class="pa-idea-ta" data-slot-prm="${sIdx}" style="min-height:76px">${esc(im.prompt || '')}</textarea>
+                                <textarea class="pa-idea-ta" data-slot-prm="${sIdx}" style="min-height:76px">${esc(shownManualPrompt)}</textarea>
                                 <button type="button" class="pa-go-btn" data-pa="regen-slot" data-sidx="${sIdx}" style="min-height:30px;font-size:11.8px">${ICONS.refresh}<span>Сохранить промпт и перерисовать</span></button>
                             </div>
                         ` : '';
@@ -2072,12 +2083,22 @@ function mountSingleBotMessage(mesEl) {
                             return `
                                 <div class="pa-slot-wrap">
                                     <div class="pa-slot-failed">
+                                        ${(groups.length > 1 && sIdx === 0) ? `
+                                            <div class="pa-slot-failed-top">
+                                                <div class="pa-inline-art-pager">
+                                                    <button type="button" class="pa-mini-btn pa-sq-btn" data-pa="prev-grp" title="Предыдущий арт">${ICONS.left}</button>
+                                                    <span class="pa-pager-lbl">Арт ${activeIdx + 1} из ${groups.length}</span>
+                                                    <button type="button" class="pa-mini-btn pa-sq-btn" data-pa="next-grp" title="Следующий арт">${ICONS.right}</button>
+                                                </div>
+                                                <span class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;text-align:right">${esc(activeGroup.title || 'Иллюстрация')}</span>
+                                            </div>
+                                        ` : ''}
                                         <div class="pa-slot-err-msg"><strong>Арт #${sIdx + 1} не создался:</strong> ${esc(im.error || 'Ожидание рендера')}</div>
-                                        <div style="display:flex;gap:5px;flex-wrap:wrap">
-                                            <button type="button" class="pa-go-btn" data-pa="regen-slot" data-sidx="${sIdx}" style="flex:1;min-height:30px;font-size:11.8px">${ICONS.refresh}<span>Повторить</span></button>
-                                            <button type="button" class="pa-mini-btn" data-pa="toggle-ai-slot" data-sidx="${sIdx}">${ICONS.spark}<span>Правка с ИИ</span></button>
-                                            <button type="button" class="pa-mini-btn" data-pa="edit-slot-prm" data-sidx="${sIdx}">${ICONS.pen}<span>Промпт</span></button>
-                                            <button type="button" class="pa-mini-btn" data-pa="del-slot" data-sidx="${sIdx}">${ICONS.close}</button>
+                                        <div class="pa-slot-failed-actions">
+                                            <button type="button" class="pa-go-btn pa-failed-retry-btn" data-pa="regen-slot" data-sidx="${sIdx}">${ICONS.refresh}<span>Повторить</span></button>
+                                            <button type="button" class="pa-mini-btn pa-failed-act-btn ${aiOpen ? 'pa-on' : ''}" data-pa="toggle-ai-slot" data-sidx="${sIdx}">${ICONS.spark}<span>Правка с ИИ</span></button>
+                                            <button type="button" class="pa-mini-btn pa-failed-act-btn ${editOpen ? 'pa-on' : ''}" data-pa="edit-slot-prm" data-sidx="${sIdx}">${ICONS.pen}<span>Промпт</span></button>
+                                            <button type="button" class="pa-mini-btn pa-failed-del-btn" data-pa="del-slot" data-sidx="${sIdx}" title="Удалить кадр">${ICONS.close}</button>
                                         </div>
                                     </div>
                                     ${manualPromptDrawerHtml}
@@ -2399,6 +2420,13 @@ function mountSingleBotMessage(mesEl) {
     host.querySelectorAll('textarea[data-slot-aifeed]').forEach((ta) => {
         ta.addEventListener('input', () => { runtime.aiRefineDraft = ta.value; });
     });
+    host.querySelectorAll('textarea[data-slot-prm]').forEach((ta) => {
+        ta.addEventListener('input', () => {
+            if (!activeGroup) return;
+            const sIdx = Number(ta.dataset.slotPrm);
+            (runtime.manualPromptDraftByKey ||= new Map()).set(`${activeGroup.id}:${sIdx}`, ta.value);
+        });
+    });
 
     host.querySelectorAll('[data-pa]').forEach((btn) => {
         btn.addEventListener('click', async (e) => {
@@ -2564,6 +2592,9 @@ function mountSingleBotMessage(mesEl) {
             } else if (act === 'abort-slot' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
                 const key = `${activeGroup.id}:${sIdx}`;
+                if (activeGroup.images?.[sIdx] && !activeGroup.images[sIdx].url && !activeGroup.images[sIdx].error) {
+                    activeGroup.images[sIdx].error = 'Генерация остановлена пользователем.';
+                }
                 runtime.slotAbortByKey.get(key)?.abort();
                 runtime.slotAbortByKey.delete(key);
                 runtime.slotBusyKeys.delete(key);
@@ -2581,8 +2612,8 @@ function mountSingleBotMessage(mesEl) {
             } else if (act === 'prev-grp' || act === 'next-grp') {
                 const d = act === 'next-grp' ? 1 : -1;
                 msg.extra.pocket_artbook.activeIndex = (activeIdx + d + groups.length) % groups.length;
-                await saveChatIfSameSession();
                 mountSingleBotMessage(mesEl);
+                await saveChatIfSameSession();
             } else if (act === 'del-grp' && activeGroup) {
                 if (runtime.confirmDeleteGroupId !== activeGroup.id) {
                     runtime.confirmDeleteGroupId = activeGroup.id;
@@ -2598,19 +2629,32 @@ function mountSingleBotMessage(mesEl) {
                 runtime.confirmDeleteGroupId = '';
                 box.groups = groups.filter((g) => g.id !== activeGroup.id);
                 box.activeIndex = Math.max(0, Math.min(box.activeIndex || 0, Math.max(0, box.groups.length - 1)));
-                await saveChatIfSameSession();
                 mountSingleBotMessage(mesEl);
+                await saveChatIfSameSession();
             } else if (act === 'regen-slot' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
+                if (!activeGroup.images?.[sIdx]) {
+                    mountSingleBotMessage(mesEl);
+                    return;
+                }
+                const key = `${activeGroup.id}:${sIdx}`;
+                const draftMap = (runtime.manualPromptDraftByKey ||= new Map());
                 const prmTa = host.querySelector(`textarea[data-slot-prm="${sIdx}"]`);
-                if (prmTa && activeGroup.images[sIdx]) {
-                    activeGroup.images[sIdx].prompt = prmTa.value.trim();
-                    await saveChatIfSameSession();
-                    await syncAlbumAndChatGroup(activeGroup.id, (g) => {
+                const nextPrompt = prmTa
+                    ? prmTa.value.trim()
+                    : (draftMap.has(key) ? String(draftMap.get(key) || '').trim() : '');
+                const promptChanged = Boolean((prmTa || draftMap.has(key)) && nextPrompt && nextPrompt !== activeGroup.images[sIdx].prompt);
+                if ((prmTa || draftMap.has(key)) && nextPrompt) {
+                    activeGroup.images[sIdx].prompt = nextPrompt;
+                }
+                draftMap.delete(key);
+                runtime.editingSlotPromptKey = '';
+                runtime.aiRefineSlotKey = '';
+                if (promptChanged) {
+                    void syncAlbumAndChatGroup(activeGroup.id, (g) => {
                         if (g.images?.[sIdx]) g.images[sIdx].prompt = activeGroup.images[sIdx].prompt;
                     });
                 }
-                runtime.editingSlotPromptKey = '';
                 await generateSingleSlotInGroup(mesId, activeGroup.id, sIdx, null, { consumePinsOnSuccess: true });
             } else if (act === 'copy-slot-prm' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
@@ -2657,12 +2701,16 @@ function mountSingleBotMessage(mesEl) {
             } else if (act === 'toggle-ai-slot' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
                 const key = `${activeGroup.id}:${sIdx}`;
-                runtime.aiRefineSlotKey = runtime.aiRefineSlotKey === key ? '' : key;
+                const opening = runtime.aiRefineSlotKey !== key;
+                runtime.aiRefineSlotKey = opening ? key : '';
                 runtime.editingSlotPromptKey = '';
                 runtime.openHiddenDescGroupId = '';
-                runtime.aiRefineDraft = '';
+                if (opening && runtime.aiRefineSlotLastKey !== key) {
+                    runtime.aiRefineDraft = '';
+                    runtime.aiRefineSlotLastKey = key;
+                }
                 mountSingleBotMessage(mesEl);
-                host.querySelector(`textarea[data-slot-aifeed="${sIdx}"]`)?.focus();
+                if (opening) host.querySelector(`textarea[data-slot-aifeed="${sIdx}"]`)?.focus();
             } else if (act === 'run-ai-slot' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
                 const feedTa = host.querySelector(`textarea[data-slot-aifeed="${sIdx}"]`);
@@ -2734,21 +2782,42 @@ function mountSingleBotMessage(mesEl) {
             } else if (act === 'edit-slot-prm' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
                 const key = `${activeGroup.id}:${sIdx}`;
-                runtime.editingSlotPromptKey = runtime.editingSlotPromptKey === key ? '' : key;
+                const opening = runtime.editingSlotPromptKey !== key;
+                runtime.editingSlotPromptKey = opening ? key : '';
                 runtime.openHiddenDescGroupId = '';
                 runtime.aiRefineSlotKey = '';
                 mountSingleBotMessage(mesEl);
+                if (opening) host.querySelector(`textarea[data-slot-prm="${sIdx}"]`)?.focus();
             } else if (act === 'del-slot' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
-                activeGroup.images.splice(sIdx, 1);
+                const key = `${activeGroup.id}:${sIdx}`;
+                runtime.slotAbortByKey.get(key)?.abort();
+                runtime.slotAbortByKey.delete(key);
+                runtime.slotBusyKeys.delete(key);
+                runtime.slotStatusByKey.delete(key);
+                (runtime.manualPromptDraftByKey ||= new Map()).delete(key);
+                runtime.editingSlotPromptKey = '';
+                runtime.aiRefineSlotKey = '';
+                runtime.openHiddenDescGroupId = '';
+                runtime.openSlotMenuKey = '';
+                if (sIdx >= 0 && sIdx < activeGroup.images.length) {
+                    activeGroup.images.splice(sIdx, 1);
+                }
                 if (activeGroup.images.length === 0) {
-                    await deleteGroupEverywhere(activeGroup.id);
+                    const delId = activeGroup.id;
+                    if (Array.isArray(box?.groups)) {
+                        box.groups = box.groups.filter((g) => g.id !== delId);
+                        box.activeIndex = Math.max(0, Math.min(box.activeIndex || 0, Math.max(0, box.groups.length - 1)));
+                    }
+                    mountSingleBotMessage(mesEl);
+                    await deleteGroupEverywhere(delId);
+                    renderAllChatMessages();
                 } else {
+                    mountSingleBotMessage(mesEl);
                     await saveChatIfSameSession();
                     await syncAlbumAndChatGroup(activeGroup.id, (g) => {
                         g.images = sanitizeGroupRecordForSettingsDiet(activeGroup).images;
                     });
-                    mountSingleBotMessage(mesEl);
                 }
             }
         });

@@ -175,7 +175,7 @@ html body #chat .mes .pa-mes-host,
 }
 #chat .mes.last_mes .pa-mes-host,
 #chat .mes:last-child .pa-mes-host {
-    margin-bottom: 32px;
+    margin-bottom: 36px !important;
 }
 .pa-trigger-row { display: flex; align-items: center; gap: 8px; }
 .pa-art-btn {
@@ -998,17 +998,57 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
     font-size: 11.5px;
 }
 .pa-slot-failed {
-    padding: 12px 10px;
+    padding: 12px 11px;
     background: rgba(46, 19, 22, 0.55);
     border: 1px dashed rgba(218, 108, 108, 0.5);
-    border-radius: 7px;
+    border-radius: 8px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    min-height: 115px;
+    gap: 9px;
     justify-content: center;
 }
-.pa-slot-err-msg { font-size: 11.8px; color: #f3b8b8; line-height: 1.4; word-break: break-word; }
+.pa-slot-failed-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(235, 224, 205, 0.12);
+}
+.pa-slot-failed-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    width: 100%;
+}
+html body #chat .pa-mes-host .pa-slot-failed-actions .pa-failed-retry-btn {
+    flex: 1.15 1 102px;
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 0 11px !important;
+    font-size: 12.6px !important;
+    border-radius: 7px !important;
+    white-space: nowrap;
+}
+html body #chat .pa-mes-host .pa-slot-failed-actions .pa-failed-act-btn {
+    flex: 1 1 92px;
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 0 9px !important;
+    font-size: 12.3px !important;
+    border-radius: 7px !important;
+    white-space: nowrap;
+}
+html body #chat .pa-mes-host .pa-slot-failed-actions .pa-failed-del-btn {
+    flex: 0 0 36px !important;
+    width: 36px !important;
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 0 !important;
+    border-radius: 7px !important;
+}
+.pa-slot-err-msg { font-size: 12px; color: #f3b8b8; line-height: 1.42; word-break: break-word; }
 .pa-slot-busy {
     padding: 20px 10px;
     display: flex;
@@ -1049,6 +1089,11 @@ details.pa-mode-spoiler[open] .pa-mode-spoiler-chev {
     gap: 4px;
 }
 .pa-mini-btn:hover { border-color: var(--ps-accent-line, var(--pa-line-hi)); }
+.pa-mini-btn.pa-on {
+    background: var(--ps-accent-soft) !important;
+    border-color: var(--ps-accent) !important;
+    color: var(--ps-accent) !important;
+}
 
 /* ── FULL WINDOW & LIGHTBOX DIALOGS ── */
 #pa-settings-dialog,
