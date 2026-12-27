@@ -1,4 +1,4 @@
-# Pocket Artbook — v1.8.4-beta 🎨📖
+# Pocket Artbook — v1.8.5-beta 🎨📖
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 
@@ -7,6 +7,9 @@ An atmospheric, cloud-host-safe, mobile- and desktop-friendly visual scene, conc
 ---
 
 ## ✨ Key Features
+
+- **Clean Artistic Stylization & Style Priority (`v1.8.5-beta`):**
+  - Strips hardcoded `Character reference descriptions` and `IDENTITY PHOTO FOR...` text blocks from outgoing image-generator prompts (while faithfully respecting your own `Reference Instruction` toggle inside `SillyImages`) and elevates your chosen `[STYLE: ...]` preset as the primary artistic medium so attached references adapt cleanly into the selected visual style.
 
 - **Universal SillyImages & All Compatible Forks Support (`v1.8.4-beta`):**
   - Automatically detects any live mounted `inline_image_gen` fork in SillyTavern (`sillywardrobe3-0` / `Nya-Imagen`, `slayimages`, `0xl0cal/sillyimages`, etc.) even when an older `third-party/sillyimages` folder is disabled, supporting split `src/providers/caps.js` modules, `VoidProvider` (`rout.my`), and `Lorebooks` + `NPC` + `Avatar Library` + `Wardrobe v4` reference catalogs.

@@ -211,12 +211,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.4-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.5-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.8.4-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.4-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.4-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.4-beta'));
+    assert.equal(manifest.version, '1.8.5-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.5-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.5-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.5-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -793,11 +793,11 @@ await test('73. Human-friendly ref rule: Auto ALWAYS sends checked hero photos, 
     assert.equal(rNoPeopleWithStyle.refOverride, STYLE_ONLY_REF_INSTRUCTION);
 });
 
-await test('74. Live generateCharacterPortrait puts signed {{char}} & {{user}} photos FIRST ahead of 6 "always" lorebook refs & injects identity labels even when sendRefDescriptions=false!', async () => {
+await test('74. Live generateCharacterPortrait puts signed {{char}} & {{user}} photos FIRST ahead of 6 "always" lorebook refs & strips forced Character reference descriptions while respecting SillyImages refInstruction!', async () => {
     let capturedPrompt = '';
     let capturedRefs = [];
     let capturedAspect = '';
-
+    let capturedRefInstruction = '';
     const prevFetch = globalThis.fetch;
     globalThis.fetch = async () => ({
         ok: true,
@@ -815,6 +815,7 @@ await test('74. Live generateCharacterPortrait puts signed {{char}} & {{user}} p
                 capturedPrompt = prompt;
                 capturedRefs = references || [];
                 capturedAspect = options?.aspectRatio || '';
+                capturedRefInstruction = options?.referenceInstruction || '';
                 return TINY_PNG_DATA_URL;
             },
         }),
@@ -861,9 +862,11 @@ await test('74. Live generateCharacterPortrait puts signed {{char}} & {{user}} p
         assert.equal(outUrl, TINY_PNG_DATA_URL);
         assert.equal(capturedAspect, '9:16');
         assert.ok(capturedPrompt.includes('[STYLE: ultra realistic photography]'), 'Selected SillyImages style must be applied');
-        assert.ok(capturedPrompt.includes('Attached Reference Image #1 (Дарий): IDENTITY PHOTO FOR CHARACTER "Дарий"'), 'Photo #1 must be signed as Character Дарий even when sendRefDescriptions is false!');
-        assert.ok(capturedPrompt.includes('Attached Reference Image #2 (Альберт): IDENTITY PHOTO FOR USER PERSONA "Альберт"'), 'Photo #2 must be signed as User Persona Альберт ahead of all 6 extra lorebook refs!');
-        assert.ok(!capturedPrompt.includes('Lorebook desc 0'), 'Non-hero lorebook descriptions must still respect sendRefDescriptions=false');
+        assert.ok(capturedPrompt.includes('PRIMARY ARTISTIC STYLE'), 'Primary artistic style mandate must be applied');
+        assert.ok(!capturedPrompt.includes('Character reference descriptions:'), 'Character reference descriptions block must be omitted so style is never overridden');
+        assert.ok(!capturedPrompt.includes('IDENTITY PHOTO FOR'), 'Appearance identity copy prompts must be omitted');
+        assert.ok(capturedRefInstruction.includes('CRITICAL: The reference image'), 'SillyImages user-toggleable refInstructionEnabled setting must be respected');
+        assert.ok(!capturedPrompt.includes('Lorebook desc 0'), 'Lorebook appearance descriptions must not leak into art prompt');
         assert.ok(capturedRefs.length >= 3, 'Provider receives priority-ordered reference images with Дарий #1 and Альберт #2');
     } finally {
         __setLiveSillyImagesBridgeForTests(null);
@@ -1165,8 +1168,8 @@ await test('81. Dynamic Multi-Provider Reference Limits (gemini-nano-banana-3 = 
             sendUserAvatarOverride: eff.sendUserAvatarOverride,
         });
         assert.equal(capturedRefs.length, 7, 'gemini-nano-banana-3 (14 max) must send ALL 7 photos (Char + User + 5 manual refs) without rigid 3-photo truncation!');
-        assert.ok(capturedPrompt.includes('Attached Reference Image #1 (Дарий): IDENTITY PHOTO FOR CHARACTER "Дарий"'));
-        assert.ok(capturedPrompt.includes('Attached Reference Image #2 (Альберт): IDENTITY PHOTO FOR USER PERSONA "Альберт"'));
+        assert.ok(!capturedPrompt.includes('Character reference descriptions:'));
+        assert.ok(!capturedPrompt.includes('IDENTITY PHOTO FOR'));
 
         // Case B: Another provider dynamically reporting max = 2 -> sends strictly 2 (Char #1 and User #2 first!)
         setTestTavernContext({
@@ -1269,8 +1272,8 @@ await test('82. SillyImages factory default useActiveUserPersonaAvatar=false + s
             sendUserAvatarOverride: 'on',
         });
         assert.equal(capturedRefs.length, 7, 'Must attach ALL 7 photos: Arthur (#1) + Альберт Престон (#2) + all 5 manual refs (#3..#7)!');
-        assert.ok(capturedPrompt.includes('Attached Reference Image #1 (Arthur Artie Collins): IDENTITY PHOTO FOR CHARACTER "Arthur Artie Collins"'));
-        assert.ok(capturedPrompt.includes('Attached Reference Image #2 (Альберт Престон): IDENTITY PHOTO FOR USER PERSONA "Альберт Престон"'));
+        assert.ok(!capturedPrompt.includes('Character reference descriptions:'));
+        assert.ok(!capturedPrompt.includes('IDENTITY PHOTO FOR'));
     } finally {
         __setLiveSillyImagesBridgeForTests(null);
         setTestTavernContext(null);

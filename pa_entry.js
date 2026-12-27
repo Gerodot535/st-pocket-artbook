@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.8.4-beta-my4y01nj';
+} from './modules/pab_core_utils.js?v=1.8.5-beta-my5ouvgr';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -14,13 +14,14 @@ import {
     isNativeStSdActive,
     getSupportedAspectRatiosForImageConfig,
     listSillyImagesReferenceCatalog,
+    listSillyImagesReferenceFolders,
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.8.4-beta-my4y01nj';
+} from './modules/pab_art_engine.js?v=1.8.5-beta-my5ouvgr';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.8.4-beta-my4y01nj';
+} from './modules/pab_llm_runner.js?v=1.8.5-beta-my5ouvgr';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -35,7 +36,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.8.4-beta-my4y01nj';
+} from './modules/pa_prompts.js?v=1.8.5-beta-my5ouvgr';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -68,7 +69,7 @@ import {
     scheduleSaveAlbumVault,
     hydrateAlbumVaultFromServer,
     rescueInlineChatArtsInBackground,
-} from './modules/pa_runtime_helpers.js?v=1.8.4-beta-my4y01nj';
+} from './modules/pa_runtime_helpers.js?v=1.8.5-beta-my5ouvgr';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -358,6 +359,8 @@ const runtime = {
     inspectorTab: 'art',
     albumScope: 'chat', // 'chat' | 'all'
     albumScopeTouched: false,
+    refFolderSpoilerOpen: false,
+    activeRefFolder: '__all__',
 
     // Custom button editor form
     openHelpId: '',
@@ -2873,6 +2876,41 @@ export async function openMainArtbookDialog({ bottomTab = 'home', subScreen = ''
     if (!settingsDlg.open) settingsDlg.showModal();
 }
 
+function renderPickedReferencesTrayHtml(pickedUids, fullCatalog) {
+    const cleanUids = Array.isArray(pickedUids) ? pickedUids : [];
+    const byUid = new Map((Array.isArray(fullCatalog) ? fullCatalog : []).map((r) => [r.uid, r]));
+    const resolved = cleanUids.map((u) => byUid.get(u)).filter(Boolean);
+    if (resolved.length === 0) {
+        return `<div class="ps-sub" style="padding:2px 0">Пока не выбран ни один дополнительный референс.</div>`;
+    }
+    return `
+        <div class="ps-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <span>Позиции выбранных референсов (${resolved.length}):</span>
+            <button type="button" class="pa-mini-btn" data-ps="refs-none">Очистить всё</button>
+        </div>
+        <div class="ps-picked-list">
+            ${resolved.map((r, idx) => {
+                const th = safeThumbSrc(r.imagePath);
+                return `
+                    <div class="ps-picked-row">
+                        <span class="ps-picked-num">${idx + 1}</span>
+                        <div class="ps-picked-mini">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
+                        <div style="min-width:0">
+                            <div style="font-size:11.8px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
+                            <div class="ps-sub" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || 'SillyImages')}</div>
+                        </div>
+                        <div style="display:inline-flex;gap:3px;align-items:center">
+                            <button type="button" class="pa-mini-btn pa-sq-btn" data-ps="move-picked-ref" data-uid="${esc(r.uid)}" data-dir="-1" ${idx === 0 ? 'disabled style="opacity:0.35"' : ''} title="Выше">${ICONS.chevUp}</button>
+                            <button type="button" class="pa-mini-btn pa-sq-btn" data-ps="move-picked-ref" data-uid="${esc(r.uid)}" data-dir="1" ${idx === resolved.length - 1 ? 'disabled style="opacity:0.35"' : ''} title="Ниже">${ICONS.chevDown}</button>
+                            <button type="button" class="pa-mini-btn pa-sq-btn" data-ps="remove-picked-ref" data-uid="${esc(r.uid)}" title="Убрать">${ICONS.close}</button>
+                        </div>
+                    </div>
+                `;
+            }).join('')}
+        </div>
+    `;
+}
+
 function renderHelpBtn(root, id) {
     if (root.showHelpButtons === false) return '';
     const on = runtime.openHelpId === id;
@@ -3135,6 +3173,17 @@ function renderSubScreenHtml(root, profInfo) {
         const negatives = Array.isArray(activeBucket?.negativePrompts) ? activeBucket.negativePrompts : [];
         const aspectInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource, validProfileId);
         const refCatalog = listSillyImagesReferenceCatalog(cfg.imageSource, { includeDisabled: false });
+        const refFolders = listSillyImagesReferenceFolders(cfg.imageSource, { includeDisabled: false });
+        if (runtime.activeRefFolder !== '__all__' && !refFolders.some((f) => f.id === runtime.activeRefFolder)) {
+            runtime.activeRefFolder = '__all__';
+        }
+        const activeFolderObj = runtime.activeRefFolder !== '__all__'
+            ? (refFolders.find((f) => f.id === runtime.activeRefFolder) || null)
+            : null;
+        const visibleRefCatalog = activeFolderObj ? activeFolderObj.items : refCatalog;
+        const activeFolderTitle = activeFolderObj
+            ? `${activeFolderObj.name} (${activeFolderObj.items.length})`
+            : `Все папки (${refCatalog.length})`;
         const modelRefInfo = getActiveImageModelReferenceInfo(cfg.imageSource, validProfileId);
         const curSrc = cfg.imageSource || 'auto';
         const rawCurAsp = cfg.imageAspectRatio || 'ai_auto';
@@ -3255,34 +3304,75 @@ function renderSubScreenHtml(root, profInfo) {
                     <div class="ps-sub" style="margin-top:2px">Дополнительные референсы из SillyImages:</div>
                     <div class="ps-seg ps-seg-3">
                         <button type="button" class="ps-seg-btn ${(extraRefsChecked && (cfg.imageRefMode || 'auto_lorebook') !== 'pick_sillyimages') ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="auto">Авто по именам</button>
-                        <button type="button" class="ps-seg-btn ${(extraRefsChecked && cfg.imageRefMode === 'pick_sillyimages') ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="manual">Вручную (${cfg.pickedRefUids.length})</button>
+                        <button type="button" class="ps-seg-btn ${(extraRefsChecked && cfg.imageRefMode === 'pick_sillyimages') ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="manual"><span data-pa-manual-cnt>Вручную (${cfg.pickedRefUids.length})</span></button>
                         <button type="button" class="ps-seg-btn ${!extraRefsChecked ? 'ps-on' : ''}" data-ps="set-siref-ui" data-mode="off">Выкл.</button>
                     </div>
 
                     ${(extraRefsChecked && cfg.imageRefMode === 'pick_sillyimages') ? (refCatalog.length === 0 ? `
                         <div class="ps-sub">В библиотеках SillyImages пока нет добавленных картинок.</div>
                     ` : `
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                            <span class="ps-sub">Отмечено: ${cfg.pickedRefUids.length} из ${refCatalog.length}</span>
+                        <div class="ps-folder-drawer">
+                            <button type="button" class="ps-folder-trig" data-ps="toggle-ref-folder-spoiler">
+                                <span style="display:inline-flex;align-items:center;gap:6px;min-width:0">
+                                    ${ICONS.layers}
+                                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Папка: <strong style="color:var(--ps-accent)">${esc(activeFolderTitle)}</strong></span>
+                                </span>
+                                <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;color:var(--ps-muted);font-size:11.2px">
+                                    <span>Папок: ${refFolders.length}</span>
+                                    ${runtime.refFolderSpoilerOpen ? ICONS.chevUp : ICONS.chevDown}
+                                </span>
+                            </button>
+                            ${runtime.refFolderSpoilerOpen ? `
+                                <div class="ps-folder-body">
+                                    <button type="button" class="ps-folder-chip ${runtime.activeRefFolder === '__all__' ? 'ps-on' : ''}" data-ps="select-ref-folder" data-folder="__all__">
+                                        <span>Все папки</span>
+                                        <span class="ps-sub">(${refCatalog.length})</span>
+                                    </button>
+                                    ${refFolders.map((f) => {
+                                        const pickedInFolder = f.items.filter((it) => cfg.pickedRefUids.includes(it.uid)).length;
+                                        return `
+                                            <button type="button" class="ps-folder-chip ${runtime.activeRefFolder === f.id ? 'ps-on' : ''}" data-ps="select-ref-folder" data-folder="${esc(f.id)}">
+                                                <span>${esc(f.name)}</span>
+                                                <span class="ps-sub">(${pickedInFolder > 0 ? `${pickedInFolder}/` : ''}${f.items.length})</span>
+                                            </button>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            ` : ''}
+                        </div>
+
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                            <span class="ps-sub" data-pa-picked-stat>Отмечено всего: ${cfg.pickedRefUids.length} из ${refCatalog.length}${activeFolderObj ? ` · в папке: ${visibleRefCatalog.filter((x) => cfg.pickedRefUids.includes(x.uid)).length}/${visibleRefCatalog.length}` : ''}</span>
                             <div style="display:flex;gap:5px">
-                                <button type="button" class="pa-mini-btn" data-ps="refs-all">Выбрать все</button>
-                                <button type="button" class="pa-mini-btn" data-ps="refs-none">Сбросить</button>
+                                <button type="button" class="pa-mini-btn" data-ps="refs-all">${activeFolderObj ? 'Выбрать папку' : 'Выбрать все'}</button>
+                                <button type="button" class="pa-mini-btn" data-ps="refs-none">${activeFolderObj ? 'Снять в папке' : 'Сбросить'}</button>
                             </div>
                         </div>
-                        <div class="ps-ref-grid">
-                            ${refCatalog.map((r) => {
-                                const on = cfg.pickedRefUids.includes(r.uid);
-                                const th = safeThumbSrc(r.imagePath);
-                                return `
-                                    <button type="button" class="ps-ref-card ${on ? 'ps-on' : ''}" data-ps="toggle-ref" data-uid="${esc(r.uid)}">
-                                        <div class="ps-ref-thumb">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
-                                        <div style="min-width:0">
-                                            <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
-                                            <div class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || '')}</div>
-                                        </div>
-                                    </button>
-                                `;
-                            }).join('')}
+
+                        ${visibleRefCatalog.length === 0 ? `
+                            <div class="ps-sub" style="padding:6px 2px">В этой папке пока нет добавленных картинок.</div>
+                        ` : `
+                            <div class="ps-ref-grid">
+                                ${visibleRefCatalog.map((r) => {
+                                    const ordIdx = cfg.pickedRefUids.indexOf(r.uid);
+                                    const on = ordIdx >= 0;
+                                    const th = safeThumbSrc(r.imagePath);
+                                    return `
+                                        <button type="button" class="ps-ref-card ${on ? 'ps-on' : ''}" data-ps="toggle-ref" data-uid="${esc(r.uid)}">
+                                            <div class="ps-ref-thumb">${th ? `<img src="${esc(th)}" alt="Ref" />` : ''}</div>
+                                            <div style="min-width:0">
+                                                <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
+                                                <div class="ps-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.bookName || '')}</div>
+                                            </div>
+                                            <span class="ps-ref-ord" data-pa-ref-ord>${on ? (ordIdx + 1) : '+'}</span>
+                                        </button>
+                                    `;
+                                }).join('')}
+                            </div>
+                        `}
+
+                        <div class="ps-picked-tray" data-pa-picked-tray>
+                            ${renderPickedReferencesTrayHtml(cfg.pickedRefUids, refCatalog)}
                         </div>
                     `) : ''}
                 </div>
@@ -3830,10 +3920,16 @@ function renderAlbumScreenHtml(root) {
 function renderMainArtbookWindow() {
     if (!settingsDlg) return;
     const win = settingsDlg.querySelector('#pa-settings-win');
+    const prevViewSig = `${runtime.bottomTab}:${runtime.homeSubScreen}`;
+    const sameScreen = win.dataset.viewSig === prevViewSig;
+    const prevBodyScroll = sameScreen ? (win.querySelector('.ps-body')?.scrollTop || 0) : 0;
+    const prevGridScroll = sameScreen ? (win.querySelector('.ps-ref-grid')?.scrollTop || 0) : 0;
+    const prevTrayScroll = sameScreen ? (win.querySelector('.ps-picked-list')?.scrollTop || 0) : 0;
     const root = getRootConfig();
     const profInfo = getActiveProfile(root);
     const { cfg } = profInfo;
     win.setAttribute('data-theme', root.theme || 'dore');
+    win.dataset.viewSig = prevViewSig;
 
     const nonEmptyAlbumCount = (root.albumIndex || []).filter((g) => (g?.images || []).some((im) => Boolean(im?.url))).length;
 
@@ -3872,6 +3968,15 @@ function renderMainArtbookWindow() {
             </button>
         </nav>
     `;
+
+    if (sameScreen) {
+        const nextBody = win.querySelector('.ps-body');
+        if (nextBody && prevBodyScroll > 0) nextBody.scrollTop = prevBodyScroll;
+        const nextGrid = win.querySelector('.ps-ref-grid');
+        if (nextGrid && prevGridScroll > 0) nextGrid.scrollTop = prevGridScroll;
+        const nextTray = win.querySelector('.ps-picked-list');
+        if (nextTray && prevTrayScroll > 0) nextTray.scrollTop = prevTrayScroll;
+    }
 
     // Bind dynamic inputs
     win.querySelector('#ps-new-preset-in')?.addEventListener('input', (e) => { runtime.newPresetName = e.target.value; });
@@ -4322,6 +4427,79 @@ function renderMainArtbookWindow() {
     const refCatalog = runtime.homeSubScreen === 'art_workshop'
         ? listSillyImagesReferenceCatalog(cfg.imageSource, { includeDisabled: false })
         : [];
+    const refFolders = runtime.homeSubScreen === 'art_workshop'
+        ? listSillyImagesReferenceFolders(cfg.imageSource, { includeDisabled: false })
+        : [];
+
+    const syncLivePickedRefsDom = () => {
+        const manualLbl = win.querySelector('[data-pa-manual-cnt]');
+        if (manualLbl) manualLbl.textContent = `Вручную (${cfg.pickedRefUids.length})`;
+        const curFolder = runtime.activeRefFolder !== '__all__'
+            ? (refFolders.find((f) => f.id === runtime.activeRefFolder) || null)
+            : null;
+        const visList = curFolder ? curFolder.items : refCatalog;
+        const statEl = win.querySelector('[data-pa-picked-stat]');
+        if (statEl) {
+            statEl.textContent = `Отмечено всего: ${cfg.pickedRefUids.length} из ${refCatalog.length}${curFolder ? ` · в папке: ${visList.filter((x) => cfg.pickedRefUids.includes(x.uid)).length}/${visList.length}` : ''}`;
+        }
+        win.querySelectorAll('[data-ps="toggle-ref"]').forEach((cardEl) => {
+            const cUid = cardEl.dataset.uid || '';
+            const ord = cfg.pickedRefUids.indexOf(cUid);
+            cardEl.classList.toggle('ps-on', ord >= 0);
+            const ordEl = cardEl.querySelector('[data-pa-ref-ord]');
+            if (ordEl) ordEl.textContent = ord >= 0 ? String(ord + 1) : '+';
+        });
+        win.querySelectorAll('[data-ps="select-ref-folder"]').forEach((chipEl) => {
+            const fId = chipEl.dataset.folder || '__all__';
+            if (fId === '__all__') return;
+            const fObj = refFolders.find((f) => f.id === fId);
+            if (!fObj) return;
+            const cntSpan = chipEl.querySelector('.ps-sub');
+            const pCnt = fObj.items.filter((it) => cfg.pickedRefUids.includes(it.uid)).length;
+            if (cntSpan) cntSpan.textContent = `(${pCnt > 0 ? `${pCnt}/` : ''}${fObj.items.length})`;
+        });
+        const trayEl = win.querySelector('[data-pa-picked-tray]');
+        if (trayEl) {
+            const prevTrayTop = trayEl.querySelector('.ps-picked-list')?.scrollTop || 0;
+            trayEl.innerHTML = renderPickedReferencesTrayHtml(cfg.pickedRefUids, refCatalog);
+            const nextList = trayEl.querySelector('.ps-picked-list');
+            if (nextList && prevTrayTop > 0) nextList.scrollTop = prevTrayTop;
+            bindTrayButtons(trayEl);
+        }
+    };
+
+    const bindTrayButtons = (scopeEl) => {
+        scopeEl.querySelectorAll('[data-ps="move-picked-ref"], [data-ps="remove-picked-ref"], [data-ps="refs-none"]').forEach((b) => {
+            if (b.dataset.paBound === '1') return;
+            b.dataset.paBound = '1';
+            b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const bAct = b.dataset.ps;
+                if (bAct === 'refs-none') {
+                    cfg.pickedRefUids = [];
+                    saveRootConfig();
+                    syncLivePickedRefsDom();
+                } else if (bAct === 'remove-picked-ref') {
+                    const u = b.dataset.uid || '';
+                    cfg.pickedRefUids = cfg.pickedRefUids.filter((x) => x !== u);
+                    saveRootConfig();
+                    syncLivePickedRefsDom();
+                } else if (bAct === 'move-picked-ref') {
+                    const u = b.dataset.uid || '';
+                    const dir = Number(b.dataset.dir) || 0;
+                    const idx = cfg.pickedRefUids.indexOf(u);
+                    const nextIdx = idx + dir;
+                    if (idx >= 0 && nextIdx >= 0 && nextIdx < cfg.pickedRefUids.length) {
+                        const tmp = cfg.pickedRefUids[idx];
+                        cfg.pickedRefUids[idx] = cfg.pickedRefUids[nextIdx];
+                        cfg.pickedRefUids[nextIdx] = tmp;
+                        saveRootConfig();
+                        syncLivePickedRefsDom();
+                    }
+                }
+            });
+        });
+    };
 
     win.querySelectorAll('[data-ps]').forEach((btn) => {
         btn.addEventListener('click', async () => {
@@ -4398,16 +4576,70 @@ function renderMainArtbookWindow() {
                 saveRootConfig();
                 renderMainArtbookWindow();
             }
+            else if (act === 'toggle-ref-folder-spoiler') {
+                runtime.refFolderSpoilerOpen = !runtime.refFolderSpoilerOpen;
+                renderMainArtbookWindow();
+            }
+            else if (act === 'select-ref-folder') {
+                runtime.activeRefFolder = btn.dataset.folder || '__all__';
+                runtime.refFolderSpoilerOpen = false;
+                renderMainArtbookWindow();
+            }
             else if (act === 'toggle-ref') {
                 const uid = btn.dataset.uid;
                 const i = cfg.pickedRefUids.indexOf(uid);
                 if (i >= 0) cfg.pickedRefUids.splice(i, 1);
                 else cfg.pickedRefUids.push(uid);
                 saveRootConfig();
-                renderMainArtbookWindow();
+                syncLivePickedRefsDom();
             }
-            else if (act === 'refs-all') { cfg.pickedRefUids = refCatalog.map((r) => r.uid); saveRootConfig(); renderMainArtbookWindow(); }
-            else if (act === 'refs-none') { cfg.pickedRefUids = []; saveRootConfig(); renderMainArtbookWindow(); }
+            else if (act === 'refs-all') {
+                const curFolder = runtime.activeRefFolder !== '__all__'
+                    ? (refFolders.find((f) => f.id === runtime.activeRefFolder) || null)
+                    : null;
+                const targetList = curFolder ? curFolder.items : refCatalog;
+                for (const r of targetList) {
+                    if (!cfg.pickedRefUids.includes(r.uid)) cfg.pickedRefUids.push(r.uid);
+                }
+                saveRootConfig();
+                syncLivePickedRefsDom();
+            }
+            else if (act === 'refs-none') {
+                if (btn.closest('[data-pa-picked-tray]')) {
+                    cfg.pickedRefUids = [];
+                } else {
+                    const curFolder = runtime.activeRefFolder !== '__all__'
+                        ? (refFolders.find((f) => f.id === runtime.activeRefFolder) || null)
+                        : null;
+                    if (curFolder) {
+                        const removeSet = new Set(curFolder.items.map((r) => r.uid));
+                        cfg.pickedRefUids = cfg.pickedRefUids.filter((u) => !removeSet.has(u));
+                    } else {
+                        cfg.pickedRefUids = [];
+                    }
+                }
+                saveRootConfig();
+                syncLivePickedRefsDom();
+            }
+            else if (act === 'remove-picked-ref') {
+                const u = btn.dataset.uid || '';
+                cfg.pickedRefUids = cfg.pickedRefUids.filter((x) => x !== u);
+                saveRootConfig();
+                syncLivePickedRefsDom();
+            }
+            else if (act === 'move-picked-ref') {
+                const u = btn.dataset.uid || '';
+                const dir = Number(btn.dataset.dir) || 0;
+                const idx = cfg.pickedRefUids.indexOf(u);
+                const nextIdx = idx + dir;
+                if (idx >= 0 && nextIdx >= 0 && nextIdx < cfg.pickedRefUids.length) {
+                    const tmp = cfg.pickedRefUids[idx];
+                    cfg.pickedRefUids[idx] = cfg.pickedRefUids[nextIdx];
+                    cfg.pickedRefUids[nextIdx] = tmp;
+                    saveRootConfig();
+                    syncLivePickedRefsDom();
+                }
+            }
             else if (act === 'clear-all-pins') { root.pinnedContextArts = []; saveRootConfig(); renderAllChatMessages(); renderMainArtbookWindow(); }
             else if (act === 'set-mcnt') {
                 cfg.messageCount = normalizeMessageCountSetting(btn.dataset.n);

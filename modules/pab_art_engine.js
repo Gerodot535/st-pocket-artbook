@@ -10,7 +10,7 @@ import {
     sanitizeUrlForLog,
     fetchWithTimeout,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.8.4-beta-my4y01nj';
+} from './pab_core_utils.js?v=1.8.5-beta-my5ouvgr';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -223,7 +223,7 @@ function formatReferencesForLiveProvider(imageRefs, refFmt, providerId, isSplitF
     }
     return imageRefs.map((r) => ({
         image: refFmt === 'dataUrl' ? r.dataUrl : r.base64,
-        description: r.description || '',
+        description: '',
         source: 'additional',
     }));
 }
@@ -529,6 +529,41 @@ const DALLE3_SIZE_MAP = Object.freeze({
     '16:9': '1792x1024',
 });
 
+function deriveAspectLabelFromSize(rawSz) {
+    const m = String(rawSz || '').trim().match(/^(\d+)x(\d+)$/i);
+    if (!m) return '1:1';
+    const w = Number(m[1]);
+    const h = Number(m[2]);
+    if (!(w > 0 && h > 0)) return '1:1';
+    if (Math.abs(w - h) <= 4) return '1:1';
+    const r = w / h;
+    if (Math.abs(r - 2 / 3) < 0.04) return '2:3';
+    if (Math.abs(r - 3 / 2) < 0.04) return '3:2';
+    if (Math.abs(r - 3 / 4) < 0.04) return '3:4';
+    if (Math.abs(r - 4 / 3) < 0.04) return '4:3';
+    if (Math.abs(r - 4 / 5) < 0.04) return '4:5';
+    if (Math.abs(r - 5 / 4) < 0.04) return '5:4';
+    if (Math.abs(r - 9 / 16) < 0.05) return '9:16';
+    if (Math.abs(r - 16 / 9) < 0.05) return '16:9';
+    if (Math.abs(r - 21 / 9) < 0.06) return '21:9';
+    return w < h ? '2:3' : '3:2';
+}
+
+function collectLiveSillyImagesOpenAiSizes() {
+    const found = new Set();
+    try {
+        if (typeof document !== 'undefined') {
+            for (const opt of document.querySelectorAll('#iig_size option')) {
+                const v = String(opt?.value || '').trim().toLowerCase();
+                if (/^\d+x\d+$/.test(v) && !['512x512', '256x256', '1024x1792', '1792x1024'].includes(v)) {
+                    found.add(v);
+                }
+            }
+        }
+    } catch {}
+    return found;
+}
+
 function isLegacyGemini25WithoutImageSize(modelId) {
     const clean = String(modelId || '').toLowerCase().trim().replace(/^(?:google|models)\//, '');
     if (!clean) return false;
@@ -694,14 +729,15 @@ export function getSillyImagesOpenRouterCaps(modelId) {
 }
 
 export function classifySillyImagesOpenAIModel(modelId) {
-    if (typeof liveSillyImagesBridge?.classifyOpenAIModel === 'function') {
-        const liveKind = liveSillyImagesBridge.classifyOpenAIModel(modelId);
-        if (liveKind && liveKind !== 'unknown') return liveKind;
-    }
     const id = String(modelId || '').toLowerCase().trim();
     if (id.includes('gpt-image-1.5') || id.includes('gpt-image-1-5')) return 'gpt-image-1.5';
     if (id.includes('gpt-image-1-mini')) return 'gpt-image-1-mini';
     if (id.includes('gpt-image-1')) return 'gpt-image-1';
+    if (typeof liveSillyImagesBridge?.classifyOpenAIModel === 'function') {
+        const liveKind = liveSillyImagesBridge.classifyOpenAIModel(modelId);
+        // Never trust speculative 'gpt-image-2' fork classification (which injects unverified 2K 1152x2048/2048x1152 sizes rejected by OpenAI-compatible proxies)
+        if (liveKind && liveKind !== 'unknown' && liveKind !== 'gpt-image-2') return liveKind;
+    }
     if (id.includes('gpt-image') || id.includes('chatgpt-image') || id.includes('gpt-4o-image')) return 'gpt-image';
     if (id.includes('flux-1-kontext') || (id.includes('flux') && id.includes('kontext'))) return 'flux-kontext';
     if (id.includes('dall-e-3')) return 'dall-e-3';
@@ -723,6 +759,15 @@ export function mapAspectAndSizeForOpenAIModel(requestedAspect, profileSize, mod
 
     if (isSillyImagesGptImageFamily(modelKind)) {
         if (explicit) {
+            if (/^\d+x\d+$/i.test(cleanAspect)) {
+                return { size: cleanAspect.toLowerCase(), aspectLabel: deriveAspectLabelFromSize(cleanAspect) };
+            }
+            if (typeof liveSillyImagesBridge?.aspectRatioToSize === 'function' && modelKind !== 'gpt-image-2') {
+                const liveMapped = liveSillyImagesBridge.aspectRatioToSize(cleanAspect, modelKind);
+                if (liveMapped) {
+                    return { size: liveMapped, aspectLabel: cleanAspect };
+                }
+            }
             const num = parseAspectRatioNumber(cleanAspect);
             if (cleanAspect === '1:1' || (num !== null && Math.abs(num - 1) <= 0.04)) {
                 return { size: '1024x1024', aspectLabel: '1:1' };
@@ -732,10 +777,13 @@ export function mapAspectAndSizeForOpenAIModel(requestedAspect, profileSize, mod
             }
             return { size: '1536x1024', aspectLabel: '3:2' };
         }
-        // Inherit from SillyImages settings.size, safely normalizing DALL-E portrait/landscape sizes for gpt-image-*
+        // Inherit from SillyImages settings.size, safely normalizing DALL-E 3 portrait/landscape sizes (1024x1792 -> 1024x1536) for gpt-image-* while passing through any new custom WxH size!
         if (rawProfSize === 'auto') return { size: 'auto', aspectLabel: 'auto' };
         if (rawProfSize === '1024x1536' || rawProfSize === '1024x1792') return { size: '1024x1536', aspectLabel: '2:3' };
         if (rawProfSize === '1536x1024' || rawProfSize === '1792x1024') return { size: '1536x1024', aspectLabel: '3:2' };
+        if (/^\d+x\d+$/.test(rawProfSize) && rawProfSize !== '1024x1024' && rawProfSize !== '512x512' && rawProfSize !== '256x256') {
+            return { size: rawProfSize, aspectLabel: deriveAspectLabelFromSize(rawProfSize) };
+        }
         return { size: '1024x1024', aspectLabel: '1:1' };
     }
 
@@ -1009,8 +1057,18 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
         const oaKind = classifySillyImagesOpenAIModel(model);
         if (isSillyImagesGptImageFamily(oaKind)) {
             const dynamicSizeMap = { ...GPT_IMAGE_SIZE_MAP };
-            if (typeof liveSillyImagesBridge?.aspectRatioToSize === 'function') {
-                const knownSizes = new Set(Object.values(dynamicSizeMap));
+            const knownSizes = new Set(Object.values(dynamicSizeMap));
+            // Future-proof: automatically include any new WxH options added to SillyImages #iig_size select
+            for (const uiSz of collectLiveSillyImagesOpenAiSizes()) {
+                if (!knownSizes.has(uiSz)) {
+                    const arKey = deriveAspectLabelFromSize(uiSz);
+                    if (!dynamicSizeMap[arKey]) {
+                        dynamicSizeMap[arKey] = uiSz;
+                        knownSizes.add(uiSz);
+                    }
+                }
+            }
+            if (typeof liveSillyImagesBridge?.aspectRatioToSize === 'function' && oaKind !== 'gpt-image-2') {
                 for (const candAr of GEMINI_31_ASPECT_IDS) {
                     const mappedSz = liveSillyImagesBridge.aspectRatioToSize(candAr, oaKind);
                     if (mappedSz && !knownSizes.has(mappedSz)) {
@@ -1030,8 +1088,8 @@ export function getSupportedAspectRatiosForImageConfig(sourcePref = 'auto', requ
                 inheritedSummaryEn: inherited.summaryEn,
                 studioNativeLabelRu,
                 studioNativeLabelEn,
-                noteRu: `GPT Image (${model}): подключены ${ids.length} родных формата — 1:1 (1024x1024), 2:3 (1024x1536) и 3:2 (1536x1024).`,
-                noteEn: `GPT Image (${model}): ${ids.length} native formats — 1:1 (1024x1024), 2:3 (1024x1536), and 3:2 (1536x1024).`,
+                noteRu: `GPT Image (${model}): подключены ${ids.length} родных формата — ${ids.map((k) => `${k} (${dynamicSizeMap[k]})`).join(', ')}.`,
+                noteEn: `GPT Image (${model}): ${ids.length} native formats — ${ids.map((k) => `${k} (${dynamicSizeMap[k]})`).join(', ')}.`,
             };
         }
 
@@ -1908,7 +1966,7 @@ async function verifyNovelAiFreeAllowance(generateUrl, apiKey, model, timeoutMs,
 
 export const SILLYIMAGES_DEFAULT_REF_INSTRUCTION = '[CRITICAL: The reference image(s) above show the EXACT appearance of the character(s). You MUST precisely copy their: face structure, eye color, hair color and style, skin tone, body type, clothing, and all distinctive features. Do not deviate from the reference appearances.]';
 export const FUSION_BLEND_REF_INSTRUCTION = '[VISUAL ALCHEMY REFERENCE: The reference image(s) above show parent donor archetypes. Synthesize a brand-new, cohesive original character appearance that organically harmonizes select visual echoes from them while strictly following the new character portrait description below. Do NOT copy any single reference verbatim.]';
-export const CONCEPT_SHEET_REF_INSTRUCTION = '[CONCEPT ART ANCHOR REFERENCE: The reference image above establishes the exact canonical appearance, face structure, species features, body proportions, hair/fur, color palette, and visual style of the subject. Maintain 100% identity consistency with this anchor reference while freely illustrating all requested turnaround views, expressions, alternate outfits, close-up belongings, and environment panels described below.]';
+export const CONCEPT_SHEET_REF_INSTRUCTION = '[CONCEPT ART ANCHOR REFERENCE: Use the reference image above purely as a character identity guide while rendering the requested views, expressions, outfits, and panels in the chosen artistic style.]';
 
 function splitDataUrlComponents(rawStr) {
     const val = String(rawStr || '').trim();
@@ -2207,7 +2265,79 @@ export function listSillyImagesReferenceCatalog(sourcePref = 'auto', { includeDi
         }
     }
 
+    // 4. SillyWardrobe (extensionSettings.silly_wardrobe) per-character, per-persona & shared outfits
+    const swExt = getTavernContext()?.extensionSettings?.silly_wardrobe;
+    if (swExt && typeof swExt === 'object') {
+        const pushSwOutfit = (outfit, bucketLabel, idx) => {
+            if (!outfit || typeof outfit !== 'object') return;
+            if (!includeDisabled && outfit.hidden === true) return;
+            const rawData = String(outfit.imagePath || outfit.imageData || outfit.image || '').trim();
+            const imagePath = rawData.startsWith('data:')
+                ? rawData
+                : (rawData ? (/^[A-Za-z0-9+/=]+$/.test(rawData) && rawData.length > 64 ? `data:image/png;base64,${rawData}` : normalizeSillyImagesStoredImagePath(rawData)) : '');
+            const description = String(outfit.description || '').trim();
+            const name = String(outfit.name || outfit.title || '').trim();
+            if (!imagePath && !description) return;
+            const uid = `swardrobe:${bucketLabel}:${outfit.id || idx}`;
+            if (catalog.some((c) => c.uid === uid)) return;
+            catalog.push({
+                uid,
+                kind: 'wardrobe',
+                bookEnabled: outfit.hidden !== true,
+                refEnabled: outfit.hidden !== true,
+                lbEnabled: true,
+                bookName: 'Гардероб',
+                name: name || `Наряд ${idx + 1}`,
+                label: `[Гардероб] ${name || `Наряд ${idx + 1}`}`,
+                description,
+                imagePath,
+                matchMode: 'match',
+                priority: 4,
+                useRegex: false,
+                secondaryKeys: '',
+            });
+        };
+        (Array.isArray(swExt.sharedBotWardrobe) ? swExt.sharedBotWardrobe : []).forEach((o, i) => pushSwOutfit(o, 'sharedBot', i));
+        (Array.isArray(swExt.sharedUserWardrobe) ? swExt.sharedUserWardrobe : []).forEach((o, i) => pushSwOutfit(o, 'sharedUser', i));
+        for (const [wKey, wVal] of Object.entries(swExt.wardrobes || {})) {
+            if (!wVal || typeof wVal !== 'object') continue;
+            (Array.isArray(wVal.bot) ? wVal.bot : []).forEach((o, i) => pushSwOutfit(o, `char:${wKey}:bot`, i));
+            (Array.isArray(wVal.user) ? wVal.user : []).forEach((o, i) => pushSwOutfit(o, `char:${wKey}:user`, i));
+        }
+        for (const [pKey, pArr] of Object.entries(swExt.personaWardrobes || {})) {
+            (Array.isArray(pArr) ? pArr : []).forEach((o, i) => pushSwOutfit(o, `persona:${pKey}`, i));
+        }
+    }
+
     return catalog;
+}
+
+export function listSillyImagesReferenceFolders(sourcePref = 'auto', { includeDisabled = false } = {}) {
+    let picked = null;
+    try { picked = pickEffectiveBucket(sourcePref); } catch { picked = null; }
+    const cfg = picked?.cfg;
+    const catalog = listSillyImagesReferenceCatalog(sourcePref, { includeDisabled });
+    const folderMap = new Map();
+    const ensureFolder = (bookName, kind = 'lorebook', enabled = true) => {
+        const clean = String(bookName || 'SillyImages').trim() || 'SillyImages';
+        if (!folderMap.has(clean)) {
+            folderMap.set(clean, { id: clean, name: clean, kind, enabled, items: [] });
+        }
+        return folderMap.get(clean);
+    };
+
+    if (Array.isArray(cfg?.lorebooks)) {
+        for (const lb of cfg.lorebooks) {
+            if (!lb || typeof lb !== 'object') continue;
+            const lbName = String(lb.name || 'Lorebook').trim() || 'Lorebook';
+            ensureFolder(lbName, 'lorebook', lb.enabled !== false);
+        }
+    }
+    for (const item of catalog) {
+        const f = ensureFolder(item.bookName || 'SillyImages', item.kind || 'lorebook', item.lbEnabled !== false);
+        f.items.push(item);
+    }
+    return [...folderMap.values()].filter((f) => f.items.length > 0 || f.kind === 'lorebook');
 }
 
 export function matchSillyImagesReferencesByText(sourcePref = 'auto', searchText = '', maxRefs = 5) {
@@ -2315,6 +2445,89 @@ async function resolveLiveStUserAvatarUrl(ctx, siCfg) {
     return '';
 }
 
+function resolveCharacterLibraryOverrideForHero(kind, ctx, siCfg, fallbackUrl = '', fallbackName = '') {
+    const libMap = kind === 'user'
+        ? siCfg?.characterReferenceLibrary?.users
+        : siCfg?.characterReferenceLibrary?.characters;
+    if (!libMap || typeof libMap !== 'object') {
+        return { hasEntry: false, enabled: true, primaryPath: fallbackUrl, displayName: fallbackName, primaryDesc: '', extraItems: [], matchedKey: '' };
+    }
+
+    const customActiveKey = String(siCfg?.activeCustomReferenceProfiles?.[kind === 'user' ? 'user' : 'char'] || '').trim();
+    const candidateKeys = [];
+    if (customActiveKey && libMap[customActiveKey]) {
+        candidateKeys.push(customActiveKey);
+    }
+    if (kind === 'char') {
+        const ch = (ctx?.characterId !== undefined && ctx?.characterId !== null && Number(ctx.characterId) >= 0)
+            ? ctx?.characters?.[ctx.characterId]
+            : null;
+        const rawAv = String(ch?.avatar || '').trim();
+        if (rawAv) candidateKeys.push(`avatar:${rawAv}`);
+        if (fallbackUrl && fallbackUrl.startsWith('/characters/')) {
+            const dec = decodeURIComponent(fallbackUrl.slice('/characters/'.length).split('?')[0]);
+            if (dec) candidateKeys.push(`avatar:${dec}`);
+        }
+        const chName = String(ch?.name || fallbackName || '').trim();
+        if (chName) candidateKeys.push(`name:${chName}`);
+    } else {
+        if (fallbackUrl && fallbackUrl.startsWith('/User Avatars/')) {
+            const dec = decodeURIComponent(fallbackUrl.slice('/User Avatars/'.length).split('?')[0]);
+            if (dec) candidateKeys.push(`avatar:${dec}`);
+        }
+        const directAv = String(ctx?.userAvatar || globalThis.user_avatar || '').trim();
+        if (directAv && !directAv.startsWith('/') && !directAv.startsWith('data:')) {
+            candidateKeys.push(`avatar:${directAv}`);
+        }
+    }
+
+    let matchedKey = candidateKeys.find((k) => Boolean(libMap[k])) || '';
+    if (!matchedKey && fallbackName) {
+        const lowTarget = String(fallbackName).toLowerCase().trim();
+        for (const [k, entry] of Object.entries(libMap)) {
+            if (!entry || typeof entry !== 'object') continue;
+            const bare = k.replace(/^avatar:|^name:/i, '').replace(/\.[a-z0-9]+$/i, '').toLowerCase().trim();
+            const dispLow = String(entry.displayName || '').toLowerCase();
+            if (bare === lowTarget || dispLow === lowTarget || dispLow.split(',').map((s) => s.trim()).includes(lowTarget)) {
+                matchedKey = k;
+                break;
+            }
+        }
+    }
+
+    if (!matchedKey || !libMap[matchedKey]) {
+        return { hasEntry: false, enabled: true, primaryPath: fallbackUrl, displayName: fallbackName, primaryDesc: '', extraItems: [], matchedKey: '' };
+    }
+
+    const entry = libMap[matchedKey];
+    const isCustomProfile = entry.custom === true || matchedKey.startsWith('custom:');
+    const primaryEnabled = entry.primary?.enabled !== false;
+    const customPrimaryImg = normalizeSillyImagesStoredImagePath(entry.primary?.imagePath);
+    const effectivePrimaryPath = primaryEnabled
+        ? (customPrimaryImg || (isCustomProfile ? '' : fallbackUrl))
+        : '';
+    const primaryDesc = primaryEnabled ? String(entry.primary?.description || '').trim() : '';
+    const extraItems = (Array.isArray(entry.appearanceItems) ? entry.appearanceItems : [])
+        .filter((it) => it && it.enabled !== false)
+        .map((it) => ({
+            id: String(it.id || ''),
+            imagePath: it.type === 'image' ? normalizeSillyImagesStoredImagePath(it.imagePath) : '',
+            description: String(it.description || '').trim(),
+        }))
+        .filter((it) => it.imagePath || it.description);
+
+    return {
+        hasEntry: true,
+        enabled: primaryEnabled || extraItems.length > 0,
+        primaryEnabled,
+        primaryPath: effectivePrimaryPath,
+        displayName: fallbackName || String(entry.displayName || '').split(',')[0].trim() || fallbackName,
+        primaryDesc,
+        extraItems,
+        matchedKey,
+    };
+}
+
 function resolveLiveStCharAvatarInfo(ctx) {
     if (!ctx) return null;
     if (ctx.characterId !== undefined && ctx.characterId !== null && Number(ctx.characterId) >= 0) {
@@ -2410,7 +2623,7 @@ async function resolveActiveReferencePayloadList({
                 const dUrl = rawSrc.startsWith('data:') ? rawSrc : await urlToDataUrl(rawSrc, signal, timeoutMs);
                 pushResolved(
                     dUrl,
-                    ctxItem.description || 'ATTACHED SCENE & OUTFIT CONTINUITY PHOTO: Preserve character clothing, outfit details, physical state, and props shown in this previous scene artwork.',
+                    '',
                     ctxItem.label || 'Контекст-арт сцены',
                     ctxItem.sourceTag || 'Контекст из чата (одежда/сцена)',
                     rawSrc,
@@ -2469,55 +2682,96 @@ async function resolveActiveReferencePayloadList({
             const priorityAvatars = [];
             if (wantCharAv) {
                 const charInfo = resolveLiveStCharAvatarInfo(ctx);
-                if (charInfo?.url) {
-                    const charLabel = charInfo.name;
-                    const charSignedDesc = `IDENTITY PHOTO FOR CHARACTER "${charLabel}": Match this exact face, hair, eye color, and build whenever "${charLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
-                    const avPath = charInfo.url;
-                    const existingIdx = rawItems.findIndex((x) => x.imagePath === avPath || x.kind === 'char_lib');
+                const fallbackName = charInfo?.name || String(ctx.name2 || 'Character').trim() || 'Character';
+                const libHero = resolveCharacterLibraryOverrideForHero('char', ctx, siCfg, charInfo?.url || '', fallbackName);
+                const charLabel = libHero.displayName || fallbackName;
+                const heroUidPrefix = libHero.matchedKey ? `char_lib:${libHero.matchedKey}:` : '';
+
+                if (libHero.primaryPath) {
+                    const avPath = libHero.primaryPath;
+                    const existingIdx = rawItems.findIndex((x) => x.imagePath === avPath
+                        || (heroUidPrefix && String(x.uid || '').startsWith(heroUidPrefix))
+                        || (!heroUidPrefix && x.kind === 'char_lib' && x.imagePath === (charInfo?.url || '')));
                     if (existingIdx >= 0) {
                         const [lifted] = rawItems.splice(existingIdx, 1);
                         priorityAvatars.push({
                             ...lifted,
-                            imagePath: lifted.imagePath || avPath,
-                            description: lifted.description ? `${charSignedDesc} ${lifted.description}` : charSignedDesc,
+                            imagePath: avPath,
+                            description: '',
                             _isHeroIdentity: true,
                         });
                     } else {
                         priorityAvatars.push({
                             name: charLabel,
                             imagePath: avPath,
-                            description: charSignedDesc,
+                            description: '',
                             bookName: 'SillyImages',
-                            _matchSource: `Фото Персонажа (${charLabel})`,
+                            _matchSource: libHero.hasEntry && avPath !== (charInfo?.url || '')
+                                ? `Основной реф Библиотеки (${charLabel})`
+                                : `Фото Персонажа (${charLabel})`,
                             _isHeroIdentity: true,
                         });
                     }
                 }
+                for (const [eIdx, extraIt] of (libHero.extraItems || []).entries()) {
+                    const exUid = heroUidPrefix ? `${heroUidPrefix}item:${extraIt.id || eIdx}` : '';
+                    const dupIdx = rawItems.findIndex((x) => (exUid && x.uid === exUid) || (extraIt.imagePath && x.imagePath === extraIt.imagePath));
+                    if (dupIdx >= 0) rawItems.splice(dupIdx, 1);
+                    priorityAvatars.push({
+                        name: `${charLabel} #${eIdx + 1}`,
+                        imagePath: extraIt.imagePath,
+                        description: '',
+                        bookName: 'Персонажи ST',
+                        _matchSource: `Деталь облика (${charLabel})`,
+                        _isHeroIdentity: true,
+                    });
+                }
             }
             if (wantUserAv) {
-                const uPath = await resolveLiveStUserAvatarUrl(ctx, siCfg);
-                if (uPath) {
-                    const userLabel = String(ctx.name1 || 'User').trim() || 'User';
-                    const userSignedDesc = `IDENTITY PHOTO FOR USER PERSONA "${userLabel}": Match this exact face, hair, eye color, and build whenever "${userLabel}" appears in the prompt (depict current clothing and pose from the scene prompt).`;
-                    const existingIdx = rawItems.findIndex((x) => x.imagePath === uPath || x.kind === 'user_lib');
+                const rawUserUrl = await resolveLiveStUserAvatarUrl(ctx, siCfg);
+                const fallbackUserLabel = String(ctx.name1 || 'User').trim() || 'User';
+                const libUser = resolveCharacterLibraryOverrideForHero('user', ctx, siCfg, rawUserUrl || '', fallbackUserLabel);
+                const userLabel = libUser.displayName || fallbackUserLabel;
+                const userUidPrefix = libUser.matchedKey ? `user_lib:${libUser.matchedKey}:` : '';
+
+                if (libUser.primaryPath) {
+                    const uPath = libUser.primaryPath;
+                    const existingIdx = rawItems.findIndex((x) => x.imagePath === uPath
+                        || (userUidPrefix && String(x.uid || '').startsWith(userUidPrefix))
+                        || (!userUidPrefix && x.kind === 'user_lib' && x.imagePath === (rawUserUrl || '')));
                     if (existingIdx >= 0) {
                         const [lifted] = rawItems.splice(existingIdx, 1);
                         priorityAvatars.push({
                             ...lifted,
-                            imagePath: lifted.imagePath || uPath,
-                            description: lifted.description ? `${userSignedDesc} ${lifted.description}` : userSignedDesc,
+                            imagePath: uPath,
+                            description: '',
                             _isHeroIdentity: true,
                         });
                     } else {
                         priorityAvatars.push({
                             name: userLabel,
                             imagePath: uPath,
-                            description: userSignedDesc,
+                            description: '',
                             bookName: 'SillyImages',
-                            _matchSource: `Фото Персоны (${userLabel})`,
+                            _matchSource: libUser.hasEntry && uPath !== (rawUserUrl || '')
+                                ? `Основной реф Персоны (${userLabel})`
+                                : `Фото Персоны (${userLabel})`,
                             _isHeroIdentity: true,
                         });
                     }
+                }
+                for (const [eIdx, extraIt] of (libUser.extraItems || []).entries()) {
+                    const exUid = userUidPrefix ? `${userUidPrefix}item:${extraIt.id || eIdx}` : '';
+                    const dupIdx = rawItems.findIndex((x) => (exUid && x.uid === exUid) || (extraIt.imagePath && x.imagePath === extraIt.imagePath));
+                    if (dupIdx >= 0) rawItems.splice(dupIdx, 1);
+                    priorityAvatars.push({
+                        name: `${userLabel} #${eIdx + 1}`,
+                        imagePath: extraIt.imagePath,
+                        description: '',
+                        bookName: 'Персоны Юзера',
+                        _matchSource: `Деталь облика (${userLabel})`,
+                        _isHeroIdentity: true,
+                    });
                 }
             }
             if (priorityAvatars.length > 0) {
@@ -2898,11 +3152,6 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         ? (maxModelRefs > 0 ? allValidImageRefs.slice(0, maxModelRefs) : allValidImageRefs)
         : (maxModelRefs > 0 ? allValidImageRefs.slice(0, maxModelRefs) : []);
     const sentDataUrlSet = new Set(imageRefs.map((r) => r.dataUrl));
-    const refDescriptionsBlock = resolvedRefs
-        .map((r, idx) => ({ r, idx }))
-        .filter(({ r }) => Boolean(r.description) && (r.isHeroIdentity || imgCfg.sendRefDescriptions !== false))
-        .map(({ r, idx }) => `- Attached Reference Image #${idx + 1}${(!safeFandomArtPrompt && r.label) ? ` (${r.label})` : ''}: ${r.description}`)
-        .join('\n');
 
     const apiType = imgCfg.apiType;
     const aspect = sanitizeAspectForProvider(rawAspect, apiType);
@@ -2927,21 +3176,22 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         }
     }
 
-    const unstyledWithRefOnly = refDescriptionsBlock
-        ? `${mediumNeutralScenePrompt}\n\nCharacter reference descriptions:\n${refDescriptionsBlock}`
-        : mediumNeutralScenePrompt;
+    const unstyledWithRefOnly = mediumNeutralScenePrompt;
     const unstyledWithRefText = negativePrompt
         ? `${unstyledWithRefOnly}\n\n[NEGATIVE / DO NOT INCLUDE: ${negativePrompt}]`
         : unstyledWithRefOnly;
 
     const cleanStyleBody = styleText.replace(/^\[?\s*STYLE\s*:\s*/i, '').replace(/\]\s*$/, '').trim();
+    const stylePriorityMandate = cleanStyleBody
+        ? `[PRIMARY ARTISTIC STYLE — RENDER THE ENTIRE IMAGE IN THIS VISUAL STYLE, ADAPTING ANY ATTACHED REFERENCE PHOTOS INTO THIS EXACT ARTWORK MEDIUM & AESTHETIC]\n[STYLE: ${cleanStyleBody}]`
+        : '';
     let promptWithRefOnly;
     if (!cleanStyleBody) {
         promptWithRefOnly = unstyledWithRefOnly;
     } else if (styleWrapMode === 'suffix') {
-        promptWithRefOnly = `${unstyledWithRefOnly}\n\n[STYLE: ${cleanStyleBody}]`;
+        promptWithRefOnly = `${unstyledWithRefOnly}\n\n${stylePriorityMandate}`;
     } else if (styleWrapMode === 'sillyimages_tag') {
-        promptWithRefOnly = `[STYLE: ${cleanStyleBody}]\n\n${unstyledWithRefOnly}`;
+        promptWithRefOnly = `${stylePriorityMandate}\n\n${unstyledWithRefOnly}`;
     } else {
         promptWithRefOnly = `${cleanStyleBody}\n\n${unstyledWithRefOnly}`;
     }
@@ -3096,7 +3346,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                     return true;
                 }
             }
-            const liveBridgeUsesOpaqueFetch = !liveSillyImagesTestInjected && Boolean(apiType === 'gemini' || apiType === 'openrouter' || (apiType === 'openai' && /google-ai/i.test(String(endpoint || ''))));
+            const liveBridgeUsesOpaqueFetch = !liveSillyImagesTestInjected && Boolean(apiType === 'gemini' || apiType === 'openrouter' || apiType === 'openai');
             if (liveBridgeUsesOpaqueFetch) return true;
             return false;
         })();
@@ -3146,9 +3396,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                 let delegatedStyle = '';
                 const isPlainTagProvider = apiType === 'novelai' || apiType === 'naistera';
                 if (apiType === 'a1111') {
-                    const a1111Base = resolvedRefs.some((r) => r.description)
-                        ? `${cleanPrompt}, ${resolvedRefs.map((r) => r.description).filter(Boolean).join(', ')}`
-                        : cleanPrompt;
+                    const a1111Base = cleanPrompt;
                     delegatedPrompt = styleText
                         ? (styleWrapMode === 'suffix' ? `${a1111Base}, ${styleText}` : `${styleText}, ${a1111Base}`)
                         : a1111Base;
@@ -3281,8 +3529,9 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             if (imgCfg.novelaiNeverSpendAnlas !== false) {
                 await verifyNovelAiFreeAllowance(url, imgCfg.apiKey, model, timeoutMs, signal);
             }
-            const naiBase = styleText ? `${styleText}, ${cleanPrompt}` : cleanPrompt;
-            const naiPrompt = refDescriptionsBlock ? `${naiBase}, ${resolvedRefs.map((r) => r.description).filter(Boolean).join(', ')}` : naiBase;
+            const naiPrompt = styleText
+                ? (styleWrapMode === 'suffix' ? `${cleanPrompt}, ${styleText}` : `${styleText}, ${cleanPrompt}`)
+                : cleanPrompt;
             const body = buildNovelAiPayload(imgCfg, naiPrompt, negativePrompt, aspect);
             const resp = await fetchWithTimeout(url, {
                 method: 'POST',
@@ -3328,7 +3577,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             if (canUseNaisteraRefs) {
                 body.reference_objects = imageRefs.map((r) => ({
                     image: r.dataUrl,
-                    description: r.description || '',
+                    description: '',
                 }));
             }
 
@@ -3380,8 +3629,8 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
                     ? `Basic ${btoa(imgCfg.apiKey)}`
                     : `Bearer ${imgCfg.apiKey}`;
             }
-            const rawTagPrompt = resolvedRefs.some((r) => r.description)
-                ? `${cleanPrompt}, ${resolvedRefs.map((r) => r.description).filter(Boolean).join(', ')}`
+            const rawTagPrompt = styleText
+                ? (styleWrapMode === 'suffix' ? `${cleanPrompt}, ${styleText}` : `${styleText}, ${cleanPrompt}`)
                 : cleanPrompt;
             const a1111Body = {
                 prompt: imgCfg.a1111PromptPrefix ? `${imgCfg.a1111PromptPrefix}, ${rawTagPrompt}` : rawTagPrompt,
@@ -3436,10 +3685,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             let messageContent = buildConditionedPrompt(imageRefs.length > 0);
             if (imageRefs.length > 0) {
                 const contentParts = [];
-                imageRefs.slice(0, Math.max(1, maxModelRefs)).forEach((ref, idx) => {
-                    if (ref.description) {
-                        contentParts.push({ type: 'text', text: `Reference ${idx + 1}: ${ref.description}` });
-                    }
+                imageRefs.slice(0, Math.max(1, maxModelRefs)).forEach((ref) => {
                     contentParts.push({ type: 'image_url', image_url: { url: ref.dataUrl } });
                 });
                 contentParts.push({ type: 'text', text: buildConditionedPrompt(true) });
@@ -3532,10 +3778,7 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
 
             const geminiParts = [];
             const usedGeminiRefs = imageRefs.slice(0, maxGeminiRefs);
-            usedGeminiRefs.forEach((ref, idx) => {
-                if (ref.description) {
-                    geminiParts.push({ text: `IMAGE_${idx + 1}: ${ref.description}` });
-                }
+            usedGeminiRefs.forEach((ref) => {
                 geminiParts.push({
                     inlineData: {
                         mimeType: ref.mimeType || 'image/png',
@@ -3676,31 +3919,49 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         const canOpenAiEdits = (isGptImg || isFluxKontext) && imageRefs.length > 0 && typeof FormData !== 'undefined';
         if (canOpenAiEdits) {
             const editsUrl = rawEndpointFlag ? (endpoint || defaultBase) : `${oaBase}/v1/images/edits`;
-            const form = new FormData();
-            form.append('model', model);
-            form.append('prompt', buildConditionedPrompt(true));
-            form.append('n', '1');
-            if (resolvedSize) form.append('size', resolvedSize);
-            if (resolvedQuality) form.append('quality', resolvedQuality);
-            if (isGptImg) form.append('moderation', 'low');
-
-            if (isGptImg && apiType !== 'electronhub' && imageRefs.length > 1) {
-                imageRefs.slice(0, 5).forEach((ref, idx) => {
-                    form.append('image[]', base64ToBlobBinary(ref.base64, ref.mimeType || 'image/png'), `reference-${idx}.png`);
-                });
-            } else {
-                form.append('image', base64ToBlobBinary(imageRefs[0].base64, imageRefs[0].mimeType || 'image/png'), 'reference-0.png');
-            }
-
             const editsSourceLabel = apiType === 'electronhub' ? 'Electron Hub' : 'OpenAI';
-            const eResp = await fetchWithTimeout(editsUrl, {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${imgCfg.apiKey}` },
-                body: form,
-            }, timeoutMs, signal, makeStreamWatch(editsSourceLabel));
+            const sendEditsWithSize = async (sizeOverride = resolvedSize, includeMod = isGptImg) => {
+                const form = new FormData();
+                form.append('model', model);
+                form.append('prompt', buildConditionedPrompt(true));
+                form.append('n', '1');
+                if (sizeOverride) form.append('size', sizeOverride);
+                if (resolvedQuality) form.append('quality', resolvedQuality);
+                if (includeMod) form.append('moderation', 'low');
+
+                if (isGptImg && apiType !== 'electronhub' && imageRefs.length > 1) {
+                    imageRefs.slice(0, Math.max(1, maxModelRefs)).forEach((ref, idx) => {
+                        form.append('image[]', base64ToBlobBinary(ref.base64, ref.mimeType || 'image/png'), `reference-${idx}.png`);
+                    });
+                } else {
+                    form.append('image', base64ToBlobBinary(imageRefs[0].base64, imageRefs[0].mimeType || 'image/png'), 'reference-0.png');
+                }
+                return await fetchWithTimeout(editsUrl, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${imgCfg.apiKey}` },
+                    body: form,
+                }, timeoutMs, signal, makeStreamWatch(editsSourceLabel));
+            };
+
+            let eResp = await sendEditsWithSize(resolvedSize, isGptImg);
+            if (!eResp.ok && [400, 404, 422].includes(eResp.status)) {
+                const altSize = resolvedSize === '1024x1792' ? '1024x1536'
+                    : (resolvedSize === '1024x1536' ? '1024x1792'
+                        : (resolvedSize === '1792x1024' ? '1536x1024'
+                            : (resolvedSize === '1536x1024' ? '1792x1024' : '')));
+                if (altSize) {
+                    emit(stagePrefix, `Прокси отклонил ${resolvedSize} · повтор с ${altSize}...`, attemptNum, providerLabel);
+                    eResp = await sendEditsWithSize(altSize, false);
+                }
+                if (!eResp.ok && [400, 404, 422].includes(eResp.status)) {
+                    emit(stagePrefix, 'Повтор запроса /edits с параметрами модели по умолчанию...', attemptNum, providerLabel);
+                    eResp = await sendEditsWithSize('', false);
+                }
+            }
             if (!eResp.ok) {
                 throw new Error(formatHttpProviderError(apiType === 'electronhub' ? 'Electron Hub /edits' : 'OpenAI /edits', eResp.status, await eResp.text().catch(() => '')));
             }
+            emit('Чтение потока арта', `Скачивание кадра от ${editsSourceLabel}: 0 КБ...`, attemptNum, providerLabel);
             const ej = await eResp.json();
             const ed = ej?.data?.[0];
             if (ed?.b64_json) {
@@ -3714,15 +3975,15 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         // 6C. Standard OpenAI / ElectronHub /v1/images/generations
         const oaUrl = rawEndpointFlag ? (endpoint || defaultBase) : `${oaBase}/v1/images/generations`;
         const oaSourceLabel = apiType === 'electronhub' ? 'Electron Hub' : 'Image API';
-        const sendOpenAiCompat = async (minimalFallback = false) => {
+        const sendOpenAiCompat = async (sizeOverride = resolvedSize, minimalFallback = false) => {
             const body = { model, prompt: promptWithRefText, n: 1 };
             if (!minimalFallback) {
-                if (resolvedSize) body.size = resolvedSize;
+                if (sizeOverride) body.size = sizeOverride;
                 if (resolvedQuality) body.quality = resolvedQuality;
             }
             if (!isGptImg) {
                 body.response_format = 'b64_json';
-            } else {
+            } else if (!minimalFallback) {
                 body.moderation = 'low';
             }
 
@@ -3733,10 +3994,20 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
             }, timeoutMs, signal, makeStreamWatch(oaSourceLabel));
         };
 
-        let resp = await sendOpenAiCompat(false);
+        let resp = await sendOpenAiCompat(resolvedSize, false);
         if (!resp.ok && [400, 404, 422].includes(resp.status)) {
-            emit(stagePrefix, 'Модель не принимает заданный размер · повтор в родном формате модели...', attemptNum, providerLabel);
-            resp = await sendOpenAiCompat(true);
+            const altSize = resolvedSize === '1024x1792' ? '1024x1536'
+                : (resolvedSize === '1024x1536' ? '1024x1792'
+                    : (resolvedSize === '1792x1024' ? '1536x1024'
+                        : (resolvedSize === '1536x1024' ? '1792x1024' : '')));
+            if (altSize) {
+                emit(stagePrefix, `Прокси отклонил ${resolvedSize} · повтор с ${altSize}...`, attemptNum, providerLabel);
+                resp = await sendOpenAiCompat(altSize, false);
+            }
+            if (!resp.ok && [400, 404, 422].includes(resp.status)) {
+                emit(stagePrefix, 'Модель не принимает заданный размер · повтор в родном формате модели...', attemptNum, providerLabel);
+                resp = await sendOpenAiCompat('', true);
+            }
         }
         if (!resp.ok) {
             throw new Error(formatHttpProviderError(apiType === 'electronhub' ? 'Electron Hub' : 'Image API', resp.status, await resp.text().catch(() => '')));
