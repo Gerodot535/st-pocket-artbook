@@ -46,6 +46,9 @@ import {
 } from '../modules/pab_llm_runner.js';
 import {
     __setLiveSillyImagesBridgeForTests,
+    OPENAI_DIRECT_EDIT_RENDER_DIRECTIVE,
+    detectOpenAiImageMimeAndExt,
+    stripInlineNegativeBlockForOpenAiRetry,
     listImageExtensionBuckets,
     getSupportedAspectRatiosForImageConfig,
     listSillyImagesReferenceCatalog,
@@ -211,12 +214,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.8.5-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.9.0-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.8.5-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.8.5-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.8.5-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.8.5-beta'));
+    assert.equal(manifest.version, '1.9.0-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.9.0-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.9.0-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.9.0-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -372,10 +375,10 @@ await test('37. Visible story caption enforces strict anti-copypaste law', () =>
     assert.match(t.user, /STRICT ANTI-COPYPASTE LAW/);
 });
 
-await test('38. Recent layouts anti-repeat list keeps last 8 signatures cleanly', () => {
+await test('38. Recent layouts from other chats are NEVER injected into prompt (zero cross-chat leak)', () => {
     const layouts = Array.from({ length: 12 }, (_, i) => `layout #${i + 1}`);
     const t = buildInstantArtbookTask({ actionKind: 'scene', recentLayouts: layouts });
-    assert.ok(!t.user.includes('layout #4') && t.user.includes('layout #5') && t.user.includes('layout #12'));
+    assert.ok(!t.user.includes('RECENT SCENE NOTES') && !t.user.includes('layout #12'));
 });
 
 await test('39. Single-slot AI refinement doctor in Preset Tag mode', () => {
@@ -1728,5 +1731,113 @@ await test('100. fetchWithTimeout streams live KB progress and trips STREAM_STAL
     }
 });
 
-console.log(`\nAll ${passed}/100 Pocket Artbook v1.8.3-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 100, 'Must run all 100 tests');
+await test('101. OpenAI /edits MIME magic-byte detector & inline negative stripper', async () => {
+    const jpgInfo = detectOpenAiImageMimeAndExt('/9j/4AAQSkZJRgABAQAAAQABAAD/', 'image/png');
+    assert.equal(jpgInfo.mimeType, 'image/jpeg');
+    assert.equal(jpgInfo.ext, 'jpg');
+    assert.equal(jpgInfo.isOpenAiSupported, true);
+
+    const webpInfo = detectOpenAiImageMimeAndExt('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', 'image/png');
+    assert.equal(webpInfo.mimeType, 'image/webp');
+    assert.equal(webpInfo.ext, 'webp');
+    assert.equal(webpInfo.isOpenAiSupported, true);
+
+    const gifInfo = detectOpenAiImageMimeAndExt('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'image/png');
+    assert.equal(gifInfo.mimeType, 'image/gif');
+    assert.equal(gifInfo.isOpenAiSupported, false);
+
+    const rawWithNeg = 'SUBJECT: horned bathhouse owner\nSETTING: evening veranda\n\n[NEGATIVE / DO NOT INCLUDE: explicit nudity, extra limbs]';
+    const stripped = stripInlineNegativeBlockForOpenAiRetry(rawWithNeg);
+    assert.equal(stripped, 'SUBJECT: horned bathhouse owner\nSETTING: evening veranda');
+});
+
+await test('102. OpenAI /edits pure delegation to installed fork: direct edit directive, inline negative kept, zero network hijack, size->auto fallback via fork', async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+        throw new Error('Pocket Artbook must NEVER hijack network from installed SillyImages fork');
+    };
+    const forkCalls = [];
+    setTestTavernContext({
+        extensionSettings: {
+            inline_image_gen: {
+                enabled: true,
+                apiType: 'openai',
+                endpoint: 'https://proxy.example',
+                apiKey: 'sk-test',
+                model: 'openai/gpt-image-2.6-sunburst',
+                size: '1024x1536',
+                quality: 'high',
+                refInstructionEnabled: false,
+                sendCharAvatar: false,
+                sendUserAvatar: false,
+            },
+        },
+    });
+
+    const liveOpenAiProto = {
+        id: 'openai',
+        displayName: 'OpenAI',
+        capabilities: { referencesFormat: 'base64' },
+        supportsReferences: () => true,
+        async generate({ prompt, references = [], options = {} }) {
+            const s = options.providerSettings || {};
+            return await this._generateWithEdits({
+                url: `${s.endpoint}/v1/images/edits`,
+                apiKey: s.apiKey,
+                model: s.model,
+                modelKind: 'gpt-image-2',
+                prompt,
+                size: s.size,
+                quality: s.quality,
+                references,
+                signal: options.signal,
+            });
+        },
+        async _generateWithEdits(args) {
+            forkCalls.push({ size: args.size, prompt: args.prompt, refs: args.references });
+            if (args.size === '1024x1536') {
+                throw Object.assign(new Error('OpenAI /edits 400 Bad Request: Invalid image generation request. Please modify your request.'), { status: 400, code: 'Bad Request' });
+            }
+            return TINY_PNG_DATA_URL;
+        },
+    };
+
+    let capturedForkSnapshot = null;
+    __setLiveSillyImagesBridgeForTests({
+        isSplitProvidersFork: true,
+        classifyOpenAIModel: () => 'gpt-image-2',
+        isGptImageFamily: () => true,
+        getOpenAIModelMaxReferences: () => 10,
+        setLastRequestSnapshot: (snap) => { capturedForkSnapshot = snap; },
+        resolveActiveProvider: () => liveOpenAiProto,
+    });
+
+    try {
+        const out = await generateCharacterPortrait('SUBJECT: horned man\nSETTING: veranda', {
+            imageSource: 'auto',
+            aspectRatio: '1024x1536',
+            refMode: 'custom_photo',
+            customRefDataUrls: [TINY_PNG_DATA_URL],
+            imageCustomNegative: 'blurry, extra fingers',
+            sendCharAvatarOverride: 'off',
+            sendUserAvatarOverride: 'off',
+            maxAttempts: 2,
+        });
+        assert.equal(out, TINY_PNG_DATA_URL);
+        assert.equal(forkCalls.length, 2, '100% sent by the fork itself: 1024x1536 -> auto (zero dead 1024x1792)');
+        assert.equal(forkCalls[0].size, '1024x1536');
+        assert.equal(forkCalls[1].size, 'auto');
+        assert.ok(forkCalls[0].prompt.includes(OPENAI_DIRECT_EDIT_RENDER_DIRECTIVE));
+        assert.ok(forkCalls[0].prompt.includes('[NEGATIVE / DO NOT INCLUDE: blurry, extra fingers]'));
+        assert.ok(capturedForkSnapshot, 'Fork Show Last Request snapshot must be populated');
+        assert.equal(capturedForkSnapshot.metadata.model, 'openai/gpt-image-2.6-sunburst');
+        assert.equal(capturedForkSnapshot.references.length, 1);
+    } finally {
+        globalThis.fetch = origFetch;
+        __setLiveSillyImagesBridgeForTests(null);
+        setTestTavernContext(null);
+    }
+});
+
+console.log(`\nAll ${passed}/102 Pocket Artbook v1.9.0-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 102, 'Must run all 102 tests');

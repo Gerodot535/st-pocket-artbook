@@ -10,14 +10,6 @@ export function getTavernContext() {
     return globalThis.window?.SillyTavern?.getContext?.() || null;
 }
 
-export function getTavernHeaders({ omitContentType = false } = {}) {
-    const ctx = getTavernContext();
-    if (typeof ctx?.getRequestHeaders === 'function') {
-        return ctx.getRequestHeaders({ omitContentType });
-    }
-    return omitContentType ? {} : { 'Content-Type': 'application/json' };
-}
-
 export const CONCEPT_ALL_ASPECT_OPTIONS = Object.freeze([
     { id: '1:1', label: '1:1 (Квадрат)', labelEn: '1:1 (Square)' },
     { id: '2:3', label: '2:3 (Портрет)', labelEn: '2:3 (Portrait)' },
@@ -114,11 +106,6 @@ export function parseAspectRatioNumber(aspectRatio = '1:1') {
     return null;
 }
 
-export function isWideCardAspect(aspectRatio = '') {
-    const n = parseAspectRatioNumber(aspectRatio);
-    return n !== null && n > 1.15;
-}
-
 const EXTREME_RIBBON_ASPECT_IDS = new Set(['1:4', '4:1', '1:8', '8:1']);
 
 export function getRandomAspectPoolForSupported(supportedIds = []) {
@@ -137,14 +124,6 @@ export function rollRandomSupportedAspectRatio(supportedIds = [], rng = Math.ran
     return pool[idx] || '1:1';
 }
 
-export function resolveEffectiveGenerationAspect(rawAspect = 'native', supportedIds = [], rng = Math.random) {
-    const clean = String(rawAspect || '').trim();
-    if (clean === 'random') {
-        return rollRandomSupportedAspectRatio(supportedIds, rng);
-    }
-    return coerceAspectToSupported(clean, supportedIds);
-}
-
 export function coerceAspectToSupported(rawAspect = 'native', supportedIds = []) {
     const clean = String(rawAspect || '').trim();
     if (!clean || clean === 'native' || clean === 'sillyimages_default' || clean === 'auto' || clean === 'random') {
@@ -153,7 +132,16 @@ export function coerceAspectToSupported(rawAspect = 'native', supportedIds = [])
     if (!Array.isArray(supportedIds) || supportedIds.length === 0 || supportedIds.includes(clean)) {
         return clean;
     }
-    const num = parseAspectRatioNumber(clean);
+    const nativeSizes = supportedIds.filter((id) => /^\d+x\d+$/.test(id));
+    const requestedSize = clean.match(/^(\d+)x(\d+)$/);
+    const num = requestedSize ? Number(requestedSize[1]) / Number(requestedSize[2]) : parseAspectRatioNumber(clean);
+    if (nativeSizes.length && num !== null) {
+        return nativeSizes.reduce((best, size) => {
+            const [w, h] = size.split('x').map(Number);
+            const [bw, bh] = best.split('x').map(Number);
+            return Math.abs(w / h - num) < Math.abs(bw / bh - num) ? size : best;
+        });
+    }
     if (num !== null && num < 0.96) {
         for (const p of ['2:3', '3:4', '9:16', '4:5', '1:2', '9:19.5', '9:20']) {
             if (supportedIds.includes(p)) return p;
@@ -173,6 +161,7 @@ export function sanitizeAspectForProvider(rawAspect = 'native', apiType = '') {
     if (!clean || clean === 'native' || clean === 'sillyimages_default' || clean === 'auto') {
         return 'native';
     }
+    if (/^\d+x\d+$/i.test(clean) && ['openai', 'electronhub'].includes(String(apiType).toLowerCase())) return clean.toLowerCase();
     const allowedAll = new Set(EXTENDED_PROVIDER_ASPECT_OPTIONS.map((o) => o.id));
     if (!allowedAll.has(clean)) return 'native';
 
@@ -192,8 +181,8 @@ export function sanitizeAspectForProvider(rawAspect = 'native', apiType = '') {
     return clean;
 }
 
-export const DEFAULT_IMAGE_REQUEST_TIMEOUT_MS = 480_000;
-export const DEFAULT_BODY_IDLE_TIMEOUT_MS = 75_000;
+export const DEFAULT_IMAGE_REQUEST_TIMEOUT_MS = 900_000;
+export const DEFAULT_BODY_IDLE_TIMEOUT_MS = 0;
 export const MAX_IMAGE_DOWNLOAD_BYTES = 60 * 1024 * 1024;
 
 export const lastRequestDiagnostics = {
@@ -414,6 +403,7 @@ export async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_IMAGE
 
         const armIdleTimer = () => {
             if (idleTimer) clearTimeout(idleTimer);
+            if (!(effectiveIdleTimeout > 0)) return;
             const remTotal = Math.max(250, deadlineMs - Date.now());
             const waitMs = Math.min(effectiveIdleTimeout, remTotal);
             idleTimer = setTimeout(() => {

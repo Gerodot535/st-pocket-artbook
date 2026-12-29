@@ -1,10 +1,10 @@
-import { STYLE_ONLY_REF_INSTRUCTION, SCENE_AWARE_REF_INSTRUCTION } from './pa_prompts.js?v=1.8.5-beta-my5ouvgr';
-import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.8.5-beta-my5ouvgr';
+import { STYLE_ONLY_REF_INSTRUCTION } from './pa_prompts.js?v=1.9.0-beta-my8r7esm';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.9.0-beta-my8r7esm';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.8.5-beta-my5ouvgr';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.8.5-beta-my5ouvgr';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.9.0-beta-my8r7esm';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.9.0-beta-my8r7esm';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -471,6 +471,8 @@ export function normalizeFrameCharactersPresence(rawVal = '', visualPrompt = '')
 }
 
 export function normalizeAiAspectRatioChoice(rawVal = '') {
+    const pixelSize = String(rawVal || '').trim().match(/\b([1-9]\d{1,5}x[1-9]\d{1,5})\b/i);
+    if (pixelSize) return pixelSize[1].toLowerCase();
     const m = String(rawVal || '').trim().match(/\b(19\.5:9|9:19\.5|20:9|9:20|21:9|16:9|9:16|5:4|4:5|4:3|3:4|3:2|2:3|2:1|1:2|4:1|1:4|8:1|1:8|1:1)\b/);
     if (!m) return '';
     return VALID_AI_ASPECT_RATIOS.has(m[1]) ? m[1] : '';
@@ -498,10 +500,12 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
                 const prm = extractTagValue(blk, 'PA_PROMPT') || (tagArtBlocks.length > 0 ? blk.replace(/\[\[PA_[A-Z_0-9\s-]+\]\][\s\S]*?\[\[\/PA_[A-Z_0-9\s-]+\]\]/gi, '').trim() : singleTagPrompt);
                 const charsRaw = extractTagValue(blk, 'PA_CHARS');
                 const aspRaw = extractTagValue(blk, 'PA_ASPECT');
+                const negRaw = extractTagValue(blk, 'PA_NEG') || extractTagValue(blk, 'PA_NEGATIVE');
                 return {
                     caption: extractTagValue(blk, 'PA_CAPTION') || titleFromTag || `Кадр ${idx + 1}`,
                     story_caption: extractTagValue(blk, 'PA_STORY'),
                     visual_prompt: prm,
+                    negative_prompt: String(negRaw || '').trim(),
                     characters_in_frame: normalizeFrameCharactersPresence(charsRaw, prm),
                     aspect_ratio: normalizeAiAspectRatioChoice(aspRaw),
                 };
@@ -544,6 +548,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
             caption: parsed.title || parsed.overall_title || 'Арт сцены',
             story_caption: parsed.story_caption || parsed.story || '',
             visual_prompt: parsed.visual_prompt || parsed.image_prompt || parsed.prompt,
+            negative_prompt: parsed.negative_prompt || parsed.negativePrompt || '',
             characters_in_frame: parsed.characters_in_frame || '',
             aspect_ratio: parsed.aspect_ratio || '',
         }];
@@ -556,6 +561,7 @@ export function parseResilientBatchJson(rawText, fallbackCount = 1) {
                 caption: String(x?.caption || x?.title || `Кадр ${idx + 1}`).trim(),
                 story_caption: String(x?.story_caption || x?.story || x?.narrative || x?.dialogue || '').trim(),
                 visual_prompt: vPrm,
+                negative_prompt: String(x?.negative_prompt || x?.negativePrompt || '').trim(),
                 characters_in_frame: normalizeFrameCharactersPresence(x?.characters_in_frame || x?.has_characters, vPrm),
                 aspect_ratio: normalizeAiAspectRatioChoice(x?.aspect_ratio || x?.aspectRatio),
             };
@@ -1018,13 +1024,11 @@ export function resolveEffectiveRefOptions(profileCfg, matchContextStr = '', all
         pickedUids = [...new Set([...pickedUids, ...autoHits.map((x) => x.uid)])];
         refMode = pickedUids.length > 0 ? 'pick_sillyimages' : 'auto_lorebook';
     }
-    const refOverride = profileCfg.refInstructionMode === 'style_only'
-        ? STYLE_ONLY_REF_INSTRUCTION
-        : (profileCfg.refInstructionMode === 'face_scene_clothes' ? SCENE_AWARE_REF_INSTRUCTION : '');
+    // Always respect the user's own "Send reference instruction" checkbox & text inside SillyImages / fork when characters are allowed!
     return {
         refMode,
         pickedUids,
-        refOverride,
+        refOverride: '',
         sendCharAvatarOverride: profileCfg.sendCharAvatar !== false ? 'on' : 'off',
         sendUserAvatarOverride: profileCfg.sendUserAvatar !== false ? 'on' : 'off',
     };
