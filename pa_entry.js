@@ -6,7 +6,7 @@ import {
     lastRequestDiagnostics,
     coerceAspectToSupported,
     getRandomAspectPoolForSupported,
-} from './modules/pab_core_utils.js?v=1.9.0-beta-my8r7esm';
+} from './modules/pab_core_utils.js?v=1.9.4-beta-my921su5';
 import {
     ensureLiveSillyImagesBridge,
     onLiveSillyImagesBridgeReady,
@@ -18,10 +18,15 @@ import {
     getActiveImageModelReferenceInfo,
     resolveAutoImageSourceSummary,
     generateCharacterPortrait,
-} from './modules/pab_art_engine.js?v=1.9.0-beta-my8r7esm';
+    getAvailableModelsForImageProfile,
+    fetchImageModelsForProfile,
+    setSillyImagesProfileModel,
+    syncActiveSillyImagesToSavedProfile,
+    resolveActiveArtStyleText,
+} from './modules/pab_art_engine.js?v=1.9.4-beta-my921su5';
 import {
     runLlmGeneration,
-} from './modules/pab_llm_runner.js?v=1.9.0-beta-my8r7esm';
+} from './modules/pab_llm_runner.js?v=1.9.4-beta-my921su5';
 import {
     buildArtbookBatchJsonSchema,
     UNIVERSAL_BUTTON_JSON_SCHEMA,
@@ -36,7 +41,7 @@ import {
     buildRefineSingleSlotPromptTask,
     buildUniversalCustomButtonPromptTask,
     buildAddonPromptWithAiTask,
-} from './modules/pa_prompts.js?v=1.9.0-beta-my8r7esm';
+} from './modules/pa_prompts.js?v=1.9.4-beta-my921su5';
 import {
     setInternalArtbookRunning,
     isInternalArtbookRunning,
@@ -69,7 +74,7 @@ import {
     scheduleSaveAlbumVault,
     hydrateAlbumVaultFromServer,
     rescueInlineChatArtsInBackground,
-} from './modules/pa_runtime_helpers.js?v=1.9.0-beta-my8r7esm';
+} from './modules/pa_runtime_helpers.js?v=1.9.4-beta-my921su5';
 
 const EXT_KEY = 'pocket_artbook';
 
@@ -89,6 +94,7 @@ const ICONS = {
     spark: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>`,
     sliders: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
     palette: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.68 0-.43-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.12a1.65 1.65 0 0 1 1.67-1.67H16.5c3.05 0 5.5-2.45 5.5-5.5C22 5.95 17.5 2 12 2z"/></svg>`,
+    paletteSm: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.68 0-.43-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.12a1.65 1.65 0 0 1 1.67-1.67H16.5c3.05 0 5.5-2.45 5.5-5.5C22 5.95 17.5 2 12 2z"/></svg>`,
     brush: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18.4 3.6a2.1 2.1 0 0 1 3 3L11.5 16.5l-4 1 1-4L18.4 3.6z"/><path d="M4 20c1.4 0 2.7-.5 3.4-1.6.5-.8.4-1.8-.3-2.5-.7-.7-1.7-.8-2.5-.3C3.5 16.3 3 17.6 3 19c0 .6.4 1 1 1z"/></svg>`,
     layers: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>`,
     starFill: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
@@ -107,6 +113,7 @@ const ICONS = {
     chevUp: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>`,
     clip: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
     minus: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+    check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
     spin: `<svg class="pa-spin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2a10 10 0 0 1 10 10"/><path d="M12 22a10 10 0 0 1-10-10" opacity="0.28"/></svg>`,
 };
 
@@ -295,7 +302,7 @@ function createDefaultProfileData() {
         conceptCustomNote: '',
         comicPreset: 'auto',
         comicDelivery: 'single_page', // 'single_page' | 'art_plus_story'
-        comicAutoContinuity: true,
+        comicAutoContinuity: false,
         comicCustomNote: '',
         storyCaptionMode: 'off', // 'off' | 'auto' | 'on'
         defaultContextMode: 'auto', // 'auto' | 'none' | 'text_only' | 'art_only' | 'both'
@@ -353,6 +360,7 @@ const runtime = {
     openHiddenDescGroupId: '',
     aiRefineSlotKey: '',
     aiRefineDraft: '',
+    restyleSlotKey: '',
     confirmDeleteGroupId: '',
     confirmDeleteAlbumId: '',
     copiedPromptToastKey: '',
@@ -366,6 +374,11 @@ const runtime = {
     albumScopeTouched: false,
     refFolderSpoilerOpen: false,
     activeRefFolder: '__all__',
+    siModelsFetching: false,
+    siModelManualOpenWin: false,
+    siModelManualDraftWin: '',
+    siModelManualOpenPopMesId: null,
+    siModelManualDraftPop: '',
 
     // Custom button editor form
     openHelpId: '',
@@ -496,6 +509,16 @@ function getRootConfig() {
         }
         for (const cp of Object.values(cur.chatProfiles)) {
             if (cp?.data && cp.data.messageCount === 0) cp.data.messageCount = 'all';
+        }
+    }
+
+    if (!cur.migratedComicManualRefsV191) {
+        cur.migratedComicManualRefsV191 = true;
+        for (const pr of cur.presets) {
+            if (pr?.data) pr.data.comicAutoContinuity = false;
+        }
+        for (const cp of Object.values(cur.chatProfiles)) {
+            if (cp?.data) cp.data.comicAutoContinuity = false;
         }
     }
 
@@ -1017,6 +1040,13 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
             hideCharOnlyDef,
             hideScenarioDef: effHideScen,
         });
+        const activeStyleForRefine = resolveActiveArtStyleText(cfg.imageSource || 'auto', {
+            imageProfileId: cfg.imageProfileId || '',
+            imageStyleId: slot.styleIdOverride !== undefined ? String(slot.styleIdOverride) : (cfg.imageStyleId || ''),
+            stSdCustomStyle: slot.customStyleOverride !== undefined
+                ? String(slot.customStyleOverride || '')
+                : (cfg.stSdCustomStyle || cfg.customStyleText || ''),
+        });
         const task = buildRefineSingleSlotPromptTask({
             currentPrompt: slot.prompt || '',
             currentCaption: slot.caption || '',
@@ -1026,6 +1056,7 @@ async function refineSlotPromptWithAiAndRegen(mesId, groupId, slotIdx, userFeedb
             customOnArtLanguage: cfg.customOnArtLanguage || '',
             allowCharacters: allowChars,
             forceTextless,
+            attachedStyleText: activeStyleForRefine,
             activeRefiningPrompts: getActiveRefiningPromptTexts(root),
             transportMode: effectiveTransport,
         });
@@ -1136,7 +1167,16 @@ async function generateSingleSlotInGroup(
         await ensureLiveSillyImagesBridge();
         const isPromptFirstStyle = cfg.styleOrder === 'prompt_first';
         const useNativeSdForSlot = isNativeStSdActive(cfg.imageSource || 'auto');
-        const extraCustomStyle = useNativeSdForSlot ? '' : String(cfg.customStyleText || '').trim();
+        const effectiveSlotStyleId = slot.styleIdOverride !== undefined
+            ? String(slot.styleIdOverride)
+            : (cfg.imageStyleId || '');
+        const rawSlotCustomStyle = slot.customStyleOverride !== undefined
+            ? String(slot.customStyleOverride || '').trim()
+            : String(cfg.customStyleText || '').trim();
+        const rawSlotStSdStyle = slot.customStyleOverride !== undefined
+            ? String(slot.customStyleOverride || '').trim()
+            : (cfg.stSdCustomStyle || cfg.customStyleText || '');
+        const extraCustomStyle = useNativeSdForSlot ? '' : rawSlotCustomStyle;
         const promptForEngine = extraCustomStyle
             ? (isPromptFirstStyle ? `${slot.prompt}\n\n${extraCustomStyle}` : `${extraCustomStyle}\n\n${slot.prompt}`)
             : slot.prompt;
@@ -1168,12 +1208,12 @@ async function generateSingleSlotInGroup(
         const dataUrl = await generateCharacterPortrait(promptForEngine, {
             imageSource: cfg.imageSource || 'auto',
             imageProfileId: cfg.imageProfileId || '',
-            imageStyleId: cfg.imageStyleId || '',
+            imageStyleId: effectiveSlotStyleId,
             styleWrapMode: isPromptFirstStyle ? 'suffix' : 'sillyimages_tag',
             stSdPromptOrder: isPromptFirstStyle ? 'character_first' : 'style_first',
             imageNegativeId: cfg.imageNegativeId || '',
             imageCustomNegative: combinedCustomNeg,
-            stSdCustomStyle: cfg.stSdCustomStyle || cfg.customStyleText || '',
+            stSdCustomStyle: rawSlotStSdStyle,
             aspectRatio: effectiveAspect,
             allowCharacters: allowChars,
             refMode,
@@ -1343,7 +1383,7 @@ async function runSceneGeneration({
         const isConceptRun = ['character', 'item', 'location', 'map'].includes(actionKind) || customButton?.buttonType === 'concept';
         const isSpecialBtnRun = Boolean(customButton && customButton.buttonType === 'special');
         const effectiveConceptTextMode = conceptTextModeOverride || cfg.conceptTextMode || 'none';
-        const autoPrevChatArt = (!isOffPlotScope && isComicRun && cfg.comicAutoContinuity !== false)
+        const autoPrevChatArt = (!isOffPlotScope && isComicRun && cfg.comicAutoContinuity === true)
             ? findLatestChatArtForComicContinuity(mesId, root)
             : null;
 
@@ -1380,6 +1420,11 @@ async function runSceneGeneration({
         const liveUserName = String(ctx?.name1 || '').trim();
         const liveCharName = String(startMeta.characterName || characterName || ctx?.name2 || '').trim();
 
+        const activeStyleForPromptHarmony = resolveActiveArtStyleText(cfg.imageSource || 'auto', {
+            imageProfileId: cfg.imageProfileId || '',
+            imageStyleId: cfg.imageStyleId || '',
+            stSdCustomStyle: cfg.stSdCustomStyle || cfg.customStyleText || '',
+        });
         const task = buildInstantArtbookTask({
             actionKind,
             customButton,
@@ -1404,6 +1449,7 @@ async function runSceneGeneration({
             withStoryCaption: resolvedWithStory,
             aiNegativePrompt: Boolean(cfg.aiNegativePrompt),
             transportMode: effectiveTransport,
+            attachedStyleText: activeStyleForPromptHarmony,
             activeRefiningPrompts: activeRefPrompts,
             userRefinement: refinement,
             sceneContext: sceneText,
@@ -1968,12 +2014,30 @@ function mountSingleBotMessage(mesEl) {
                                     `;
                                     if (useNativeSdPop) return aspSelectHtml;
                                     const popStyles = Array.isArray(popBucket?.styles) ? popBucket.styles : [];
-                                    const profSelectHtml = (popBucket && popProfiles.length > 1) ? `
+                                    const profSelectHtml = popBucket ? `
                                         <select class="ps-select" data-pa-pop-profile="1" title="Профиль подключения SillyImages">
                                             <option value="" ${!validProfId ? 'selected' : ''}>Профиль: Активный (${esc(popBucket.activeProfileName || 'SillyImages')})</option>
-                                            ${popProfiles.map((p) => `<option value="${esc(p.id)}" ${validProfId === p.id ? 'selected' : ''}>Профиль: ${esc(p.name || p.apiType)}</option>`).join('')}
+                                            ${popProfiles.map((p) => `<option value="${esc(p.id)}" ${validProfId === p.id ? 'selected' : ''}>Профиль: ${esc(p.name || p.apiType)}${p.model ? ` · ${esc(p.model)}` : ''}</option>`).join('')}
                                         </select>
                                     ` : '';
+                                    const popModelInfo = getAvailableModelsForImageProfile(cfg.imageSource || 'auto', validProfId);
+                                    const isPopModelEditing = runtime.siModelManualOpenPopMesId === mesId;
+                                    const modelRowHtml = (popBucket && popModelInfo.supported) ? (isPopModelEditing ? `
+                                        <div style="display:flex;align-items:center;gap:6px;width:100%">
+                                            <input type="text" class="ps-in" data-pa-pop-model-in="1" value="${esc(runtime.siModelManualDraftPop || popModelInfo.currentModel || '')}" placeholder="ID модели (например gpt-image-1)..." style="flex:1;min-width:0;height:34px !important" />
+                                            <button type="button" class="pa-mini-btn pa-on" data-pa="save-pop-manual-model" style="height:34px;min-width:34px;justify-content:center;padding:0 9px;flex-shrink:0" title="Сохранить модель в профиль SillyImages">${ICONS.check}</button>
+                                            <button type="button" class="pa-mini-btn" data-pa="cancel-pop-manual-model" style="height:34px;min-width:34px;justify-content:center;padding:0 8px;flex-shrink:0" title="Отмена">${ICONS.close}</button>
+                                        </div>
+                                    ` : `
+                                        <div style="display:flex;align-items:center;gap:6px;width:100%">
+                                            <select class="ps-select" data-pa-pop-model="1" style="flex:1;min-width:0" title="Модель генерации (синхронизируется с профилем SillyImages)">
+                                                ${popModelInfo.models.length === 0 ? `<option value="">Модель: не выбрана (загрузите список или введите вручную)</option>` : ''}
+                                                ${popModelInfo.models.map((m) => `<option value="${esc(m.id)}" ${popModelInfo.currentModel === m.id ? 'selected' : ''}>Модель: ${esc(m.label || m.id)}</option>`).join('')}
+                                            </select>
+                                            <button type="button" class="pa-mini-btn" data-pa="fetch-pop-models" style="height:34px;min-width:34px;justify-content:center;padding:0 8px;flex-shrink:0" title="Загрузить список моделей с API профиля" ${runtime.siModelsFetching ? 'disabled' : ''}>${runtime.siModelsFetching ? ICONS.spin : ICONS.refresh}</button>
+                                            <button type="button" class="pa-mini-btn" data-pa="open-pop-manual-model" style="height:34px;min-width:34px;justify-content:center;padding:0 8px;flex-shrink:0" title="Ввести название модели вручную">${ICONS.pen}</button>
+                                        </div>
+                                    `) : '';
                                     const actStyleLbl = popBucket?.activeStyleName ? ` (${popBucket.activeStyleName})` : '';
                                     const styleSelectHtml = (popBucket && popStyles.length > 0) ? `
                                         <select class="ps-select" data-pa-pop-style="1" title="Стиль рисовки из SillyImages">
@@ -1985,6 +2049,7 @@ function mountSingleBotMessage(mesEl) {
                                     return `
                                         <div style="display:flex;flex-direction:column;gap:8px;width:100%">
                                             ${profSelectHtml}
+                                            ${modelRowHtml}
                                             ${styleSelectHtml}
                                             ${aspSelectHtml}
                                         </div>
@@ -2067,6 +2132,7 @@ function mountSingleBotMessage(mesEl) {
                         const menuOpen = runtime.openSlotMenuKey === slotKey;
                         const editOpen = runtime.editingSlotPromptKey === slotKey;
                         const aiOpen = runtime.aiRefineSlotKey === slotKey;
+                        const restyleOpen = runtime.restyleSlotKey === slotKey;
                         const storyEditOpen = runtime.openHiddenDescGroupId === slotKey;
                         const activePin = (root.pinnedContextArts || []).find((p) => p?.url && resolvePinnedArtUrl(p.url) === im.url && (p.remainingUses === -1 || p.remainingUses > 0));
 
@@ -2105,6 +2171,46 @@ function mountSingleBotMessage(mesEl) {
                             <div class="pa-slot-ai-drawer">
                                 <textarea class="pa-idea-ta" data-slot-aifeed="${sIdx}" style="min-height:56px" placeholder="Напиши ИИ, что пошло не так или что поменять...">${esc(runtime.aiRefineDraft)}</textarea>
                                 <button type="button" class="pa-go-btn" data-pa="run-ai-slot" data-sidx="${sIdx}" style="min-height:30px;font-size:11.8px">${ICONS.spark}<span>Исправить с ИИ и перерисовать</span></button>
+                            </div>
+                        ` : '';
+
+                        const restyleDraftMap = (runtime.restyleDraftByKey ||= new Map());
+                        const useNativeSdRestyle = isNativeStSdActive(cfg.imageSource || 'auto');
+                        const restyleBuckets = (restyleOpen && !useNativeSdRestyle) ? listImageExtensionBuckets() : [];
+                        const restyleBucket = restyleBuckets.find((b) => (cfg.imageSource === 'auto' || cfg.imageSource === 'iig') ? b.enabled : b.key === cfg.imageSource) || restyleBuckets[0] || null;
+                        const restyleStyles = Array.isArray(restyleBucket?.styles) ? restyleBucket.styles : [];
+                        const defaultRestyleSel = (im.styleIdOverride === '__none__' && im.customStyleOverride)
+                            ? '__custom__'
+                            : (im.styleIdOverride !== undefined ? String(im.styleIdOverride) : String(cfg.imageStyleId || ''));
+                        const defaultRestyleCustom = im.customStyleOverride !== undefined
+                            ? String(im.customStyleOverride)
+                            : (useNativeSdRestyle ? String(cfg.stSdCustomStyle || cfg.customStyleText || '') : '');
+                        const savedRestyleDraft = restyleDraftMap.get(slotKey) || {
+                            styleId: (!useNativeSdRestyle && restyleStyles.length === 0) ? '__custom__' : defaultRestyleSel,
+                            customText: defaultRestyleCustom,
+                            saveAsNew: false,
+                        };
+                        const actRestyleLbl = restyleBucket?.activeStyleName ? ` (${restyleBucket.activeStyleName})` : '';
+                        const showCustomRestyleInput = useNativeSdRestyle || restyleStyles.length === 0 || savedRestyleDraft.styleId === '__custom__';
+                        const restyleDrawerHtml = restyleOpen ? `
+                            <div class="pa-slot-ai-drawer">
+                                <span class="ps-sub">Новый стиль для готового промпта кадра #${sIdx + 1}:</span>
+                                ${(!useNativeSdRestyle && restyleStyles.length > 0) ? `
+                                    <select class="pa-wand-style-sel" data-slot-restyle-sel="${sIdx}" style="width:100%;height:33px;padding:0 9px">
+                                        <option value="" ${savedRestyleDraft.styleId === '' ? 'selected' : ''}>Стиль: Активный${esc(actRestyleLbl)}</option>
+                                        <option value="__none__" ${savedRestyleDraft.styleId === '__none__' ? 'selected' : ''}>Стиль: Без стиля</option>
+                                        ${restyleStyles.map((st) => `<option value="${esc(st.id)}" ${savedRestyleDraft.styleId === st.id ? 'selected' : ''}>Стиль: ${esc(st.name)}</option>`).join('')}
+                                        <option value="__custom__" ${savedRestyleDraft.styleId === '__custom__' ? 'selected' : ''}>Стиль: Вписать свой вручную...</option>
+                                    </select>
+                                ` : ''}
+                                ${showCustomRestyleInput ? `
+                                    <textarea class="pa-idea-ta" data-slot-restyle-custom="${sIdx}" style="min-height:52px" placeholder="${useNativeSdRestyle ? 'Теги или описание стиля для SD Таверны...' : 'Опиши желаемый стиль рисовки (лучше на английском)...'}">${esc(savedRestyleDraft.customText)}</textarea>
+                                ` : ''}
+                                <label style="display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:7px;border:1px solid var(--ps-line);background:rgba(128,128,128,0.06);cursor:pointer;user-select:none">
+                                    <input type="checkbox" data-slot-restyle-copy="${sIdx}" ${savedRestyleDraft.saveAsNew ? 'checked' : ''} style="width:15px;height:15px;margin:0;flex-shrink:0;accent-color:var(--ps-accent);cursor:pointer" />
+                                    <span style="font-size:11.8px;line-height:1.25;color:var(--ps-text)">Сохранить новым артом рядом</span>
+                                </label>
+                                <button type="button" class="pa-go-btn" data-pa="run-restyle-slot" data-sidx="${sIdx}" style="min-height:31px;font-size:11.9px">${ICONS.paletteSm}<span>Перерисовать в этом стиле</span></button>
                             </div>
                         ` : '';
 
@@ -2164,13 +2270,13 @@ function mountSingleBotMessage(mesEl) {
                         }
                         const frameNoPeople = activeGroup.allowCharacters === false;
                         const remUses = activePin ? Number(activePin.remainingUses) : 0;
-                        const latestAutoCandidate = (!activePin && cfg.comicAutoContinuity !== false)
+                        const latestAutoCandidate = (!activePin && cfg.comicAutoContinuity === true)
                             ? findLatestChatArtForComicContinuity(null, root)
                             : null;
                         const isAutoComicStandby = Boolean(
                             !activePin
                             && !im.blockAutoContinuity
-                            && cfg.comicAutoContinuity !== false
+                            && cfg.comicAutoContinuity === true
                             && latestAutoCandidate?.url
                             && latestAutoCandidate.url === im.url
                         );
@@ -2216,6 +2322,7 @@ function mountSingleBotMessage(mesEl) {
                                         <div class="pa-drawer-grid-2">
                                             <button type="button" class="pa-mini-btn pa-grid-cell ${aiOpen ? 'pa-on' : ''}" data-pa="toggle-ai-slot" data-sidx="${sIdx}">${ICONS.spark}<span>Правка с ИИ</span></button>
                                             <button type="button" class="pa-mini-btn pa-grid-cell" data-pa="regen-slot" data-sidx="${sIdx}">${ICONS.refresh}<span>Перерисовать</span></button>
+                                            <button type="button" class="pa-mini-btn pa-grid-cell pa-grid-span-2 ${restyleOpen ? 'pa-on' : ''}" data-pa="toggle-restyle-slot" data-sidx="${sIdx}">${ICONS.paletteSm}<span>Другой стиль</span></button>
                                             <button type="button" class="pa-mini-btn pa-grid-cell ${editOpen ? 'pa-on' : ''}" data-pa="edit-slot-prm" data-sidx="${sIdx}">${ICONS.pen}<span>Промпт арта</span></button>
                                             <button type="button" class="pa-mini-btn pa-grid-cell ${storyEditOpen ? 'pa-on' : ''}" data-pa="toggle-hidden-desc" data-sidx="${sIdx}"><span>Описание арта</span></button>
                                         </div>
@@ -2234,7 +2341,7 @@ function mountSingleBotMessage(mesEl) {
                                                 <span class="pa-slot-timer-lbl">Образ в след. арт:</span>
                                                 <select class="pa-wand-style-sel" data-pa-pin-sel="${sIdx}" style="flex:1;max-width:210px;height:32px">
                                                     <option value="off" ${(!activePin && !isAutoComicStandby) ? 'selected' : ''}>Выключено</option>
-                                                    ${cfg.comicAutoContinuity !== false ? `<option value="auto_comic" ${isAutoComicStandby ? 'selected' : ''}>Авто (1 раз в Комикс)</option>` : ''}
+                                                    ${cfg.comicAutoContinuity === true ? `<option value="auto_comic" ${isAutoComicStandby ? 'selected' : ''}>Авто (1 раз в Комикс)</option>` : ''}
                                                     ${(activePin && remUses > 0 && ![1, 2, 3, 5].includes(remUses)) ? `<option value="${remUses}" selected>Активно: осталось ${remUses}</option>` : ''}
                                                     <option value="1" ${remUses === 1 ? 'selected' : ''}>${remUses === 1 ? 'Активно: на 1 арт' : 'На 1 следующий арт'}</option>
                                                     <option value="2" ${remUses === 2 ? 'selected' : ''}>${remUses === 2 ? 'Активно: осталось 2' : 'На 2 следующих арта'}</option>
@@ -2261,6 +2368,7 @@ function mountSingleBotMessage(mesEl) {
                                         ` : ''}
                                         ${manualPromptDrawerHtml}
                                         ${aiDrawerHtml}
+                                        ${restyleDrawerHtml}
                                     </div>
                                 ` : ''}
                             </div>
@@ -2399,14 +2507,75 @@ function mountSingleBotMessage(mesEl) {
         popProfileSel.addEventListener('click', (e) => e.stopPropagation());
         popProfileSel.addEventListener('change', (e) => {
             e.stopPropagation();
+            syncPendingRefTa();
+            runtime.addonOpenMesId = mesId;
+            runtime.siModelManualOpenPopMesId = null;
             cfg.imageProfileId = popProfileSel.value;
             const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
             if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
                 cfg.imageAspectRatio = coerceAspectToSupported(cfg.imageAspectRatio, nextInfo.supportedIds);
             }
+            if (pending?.aspectRatio && pending.aspectRatio !== 'ai_auto' && pending.aspectRatio !== 'native') {
+                pending.aspectRatio = coerceAspectToSupported(pending.aspectRatio, nextInfo.supportedIds);
+            }
             saveRootConfig();
             mountSingleBotMessage(mesEl);
             if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+        });
+    }
+    const applyModelSelectionAndSync = (nextModelVal) => {
+        const clean = String(nextModelVal || '').trim();
+        if (!clean) return false;
+        const res = setSillyImagesProfileModel(clean, cfg.imageSource || 'auto', cfg.imageProfileId);
+        if (!res.ok) {
+            if (typeof toastr !== 'undefined') toastr.warning(res.reason || 'Не удалось обновить модель.');
+            return false;
+        }
+        const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+        if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
+            cfg.imageAspectRatio = coerceAspectToSupported(cfg.imageAspectRatio, nextInfo.supportedIds);
+        }
+        if (pending?.aspectRatio && pending.aspectRatio !== 'ai_auto' && pending.aspectRatio !== 'native') {
+            pending.aspectRatio = coerceAspectToSupported(pending.aspectRatio, nextInfo.supportedIds);
+        }
+        saveRootConfig();
+        return true;
+    };
+    const popModelSel = host.querySelector('[data-pa-pop-model]');
+    if (popModelSel) {
+        popModelSel.addEventListener('click', (e) => e.stopPropagation());
+        popModelSel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            syncPendingRefTa();
+            runtime.addonOpenMesId = mesId;
+            if (applyModelSelectionAndSync(popModelSel.value)) {
+                mountSingleBotMessage(mesEl);
+                if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+            }
+        });
+    }
+    const popModelIn = host.querySelector('[data-pa-pop-model-in]');
+    if (popModelIn) {
+        popModelIn.addEventListener('click', (e) => e.stopPropagation());
+        popModelIn.addEventListener('input', () => { runtime.siModelManualDraftPop = popModelIn.value; });
+        popModelIn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                syncPendingRefTa();
+                runtime.addonOpenMesId = mesId;
+                if (applyModelSelectionAndSync(popModelIn.value)) {
+                    runtime.siModelManualOpenPopMesId = null;
+                    mountSingleBotMessage(mesEl);
+                    if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+                }
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                syncPendingRefTa();
+                runtime.siModelManualOpenPopMesId = null;
+                mountSingleBotMessage(mesEl);
+            }
         });
     }
     const bindPopSel = (sel, fn) => {
@@ -2492,6 +2661,57 @@ function mountSingleBotMessage(mesEl) {
             (runtime.manualPromptDraftByKey ||= new Map()).set(`${activeGroup.id}:${sIdx}`, ta.value);
         });
     });
+    const readOrInitRestyleDraft = (sIdx) => {
+        const key = `${activeGroup.id}:${sIdx}`;
+        const map = (runtime.restyleDraftByKey ||= new Map());
+        if (!map.has(key)) {
+            const im = activeGroup?.images?.[sIdx] || {};
+            const useSd = isNativeStSdActive(cfg.imageSource || 'auto');
+            const defSel = (im.styleIdOverride === '__none__' && im.customStyleOverride)
+                ? '__custom__'
+                : (im.styleIdOverride !== undefined ? String(im.styleIdOverride) : String(cfg.imageStyleId || ''));
+            const defCustom = im.customStyleOverride !== undefined
+                ? String(im.customStyleOverride)
+                : (useSd ? String(cfg.stSdCustomStyle || cfg.customStyleText || '') : '');
+            map.set(key, { styleId: defSel, customText: defCustom, saveAsNew: false });
+        }
+        return map.get(key);
+    };
+    host.querySelectorAll('select[data-slot-restyle-sel]').forEach((sel) => {
+        sel.addEventListener('click', (e) => e.stopPropagation());
+        sel.addEventListener('change', (e) => {
+            e.stopPropagation();
+            if (!activeGroup) return;
+            const sIdx = Number(sel.dataset.slotRestyleSel);
+            const draft = readOrInitRestyleDraft(sIdx);
+            const prevCustom = draft.styleId === '__custom__';
+            draft.styleId = sel.value;
+            if ((draft.styleId === '__custom__') !== prevCustom) {
+                mountSingleBotMessage(mesEl);
+                if (draft.styleId === '__custom__') {
+                    host.querySelector(`textarea[data-slot-restyle-custom="${sIdx}"]`)?.focus();
+                }
+            }
+        });
+    });
+    host.querySelectorAll('textarea[data-slot-restyle-custom]').forEach((ta) => {
+        ta.addEventListener('input', () => {
+            if (!activeGroup) return;
+            const sIdx = Number(ta.dataset.slotRestyleCustom);
+            const draft = readOrInitRestyleDraft(sIdx);
+            draft.customText = ta.value;
+        });
+    });
+    host.querySelectorAll('input[data-slot-restyle-copy]').forEach((chk) => {
+        chk.addEventListener('click', (e) => e.stopPropagation());
+        chk.addEventListener('change', (e) => {
+            e.stopPropagation();
+            if (!activeGroup) return;
+            const sIdx = Number(chk.dataset.slotRestyleCopy);
+            const draft = readOrInitRestyleDraft(sIdx);
+            draft.saveAsNew = Boolean(chk.checked);
+        });
+    });
 
     host.querySelectorAll('[data-pa]').forEach((btn) => {
         btn.addEventListener('click', async (e) => {
@@ -2508,6 +2728,48 @@ function mountSingleBotMessage(mesEl) {
                 const hid = btn.dataset.hid || '';
                 runtime.popOpenHelpId = runtime.popOpenHelpId === hid ? '' : hid;
                 mountSingleBotMessage(mesEl);
+            } else if (act === 'fetch-pop-models') {
+                if (runtime.siModelsFetching) return;
+                syncPendingRefTa();
+                runtime.addonOpenMesId = mesId;
+                runtime.siModelsFetching = true;
+                mountSingleBotMessage(mesEl);
+                try {
+                    const res = await fetchImageModelsForProfile(cfg.imageSource || 'auto', cfg.imageProfileId);
+                    if (!res.ok) {
+                        if (typeof toastr !== 'undefined') toastr.info(res.reason || 'Не удалось загрузить модели.');
+                    } else if (typeof toastr !== 'undefined') {
+                        toastr.success(`Загружено моделей: ${res.count}`);
+                    }
+                } catch (err) {
+                    if (typeof toastr !== 'undefined') toastr.error(`Ошибка загрузки моделей: ${err?.message || err}`);
+                } finally {
+                    runtime.siModelsFetching = false;
+                    mountSingleBotMessage(mesEl);
+                    if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+                }
+            } else if (act === 'open-pop-manual-model') {
+                syncPendingRefTa();
+                runtime.addonOpenMesId = mesId;
+                const curInfo = getAvailableModelsForImageProfile(cfg.imageSource || 'auto', cfg.imageProfileId);
+                runtime.siModelManualOpenPopMesId = mesId;
+                runtime.siModelManualDraftPop = curInfo.currentModel || '';
+                mountSingleBotMessage(mesEl);
+                host.querySelector('[data-pa-pop-model-in]')?.focus();
+            } else if (act === 'cancel-pop-manual-model') {
+                syncPendingRefTa();
+                runtime.addonOpenMesId = mesId;
+                runtime.siModelManualOpenPopMesId = null;
+                mountSingleBotMessage(mesEl);
+            } else if (act === 'save-pop-manual-model') {
+                syncPendingRefTa();
+                runtime.addonOpenMesId = mesId;
+                const val = host.querySelector('[data-pa-pop-model-in]')?.value ?? runtime.siModelManualDraftPop;
+                if (applyModelSelectionAndSync(val)) {
+                    runtime.siModelManualOpenPopMesId = null;
+                    mountSingleBotMessage(mesEl);
+                    if (document.getElementById('pa-main-dialog')?.open) renderMainArtbookWindow();
+                }
             } else if (act === 'set-cnt') {
                 syncPendingRefTa();
                 root.artCount = Math.max(1, Math.min(12, Number(btn.dataset.cnt) || 1));
@@ -2721,6 +2983,7 @@ function mountSingleBotMessage(mesEl) {
                 draftMap.delete(key);
                 runtime.editingSlotPromptKey = '';
                 runtime.aiRefineSlotKey = '';
+                runtime.restyleSlotKey = '';
                 if (promptChanged || negChanged) {
                     void syncAlbumAndChatGroup(activeGroup.id, (g) => {
                         if (g.images?.[sIdx]) {
@@ -2755,6 +3018,7 @@ function mountSingleBotMessage(mesEl) {
                     runtime.editingSlotPromptKey = '';
                     runtime.openHiddenDescGroupId = '';
                     runtime.aiRefineSlotKey = '';
+                    runtime.restyleSlotKey = '';
                 }
                 runtime.confirmDeleteGroupId = '';
                 mountSingleBotMessage(mesEl);
@@ -2779,12 +3043,128 @@ function mountSingleBotMessage(mesEl) {
                 runtime.aiRefineSlotKey = opening ? key : '';
                 runtime.editingSlotPromptKey = '';
                 runtime.openHiddenDescGroupId = '';
+                runtime.restyleSlotKey = '';
                 if (opening && runtime.aiRefineSlotLastKey !== key) {
                     runtime.aiRefineDraft = '';
                     runtime.aiRefineSlotLastKey = key;
                 }
                 mountSingleBotMessage(mesEl);
                 if (opening) host.querySelector(`textarea[data-slot-aifeed="${sIdx}"]`)?.focus();
+            } else if (act === 'toggle-restyle-slot' && activeGroup) {
+                const sIdx = Number(btn.dataset.sidx);
+                const key = `${activeGroup.id}:${sIdx}`;
+                const opening = runtime.restyleSlotKey !== key;
+                if (opening) {
+                    await ensureLiveSillyImagesBridge();
+                }
+                runtime.restyleSlotKey = opening ? key : '';
+                runtime.editingSlotPromptKey = '';
+                runtime.openHiddenDescGroupId = '';
+                runtime.aiRefineSlotKey = '';
+                mountSingleBotMessage(mesEl);
+            } else if (act === 'run-restyle-slot' && activeGroup) {
+                const sIdx = Number(btn.dataset.sidx);
+                const srcSlot = activeGroup.images?.[sIdx];
+                if (!srcSlot) {
+                    mountSingleBotMessage(mesEl);
+                    return;
+                }
+                const key = `${activeGroup.id}:${sIdx}`;
+                const draft = readOrInitRestyleDraft(sIdx);
+                const selEl = host.querySelector(`select[data-slot-restyle-sel="${sIdx}"]`);
+                const customTa = host.querySelector(`textarea[data-slot-restyle-custom="${sIdx}"]`);
+                const copyChk = host.querySelector(`input[data-slot-restyle-copy="${sIdx}"]`);
+                const useSd = isNativeStSdActive(cfg.imageSource || 'auto');
+                const chosenStyleId = selEl ? String(selEl.value) : String(draft.styleId || '');
+                const chosenCustom = customTa ? customTa.value.trim() : String(draft.customText || '').trim();
+                const saveAsNew = copyChk ? Boolean(copyChk.checked) : Boolean(draft.saveAsNew);
+                if (!useSd && chosenStyleId === '__custom__' && !chosenCustom) {
+                    customTa?.focus();
+                    return;
+                }
+
+                let nextStyleIdOverride;
+                let nextCustomStyleOverride;
+                if (useSd) {
+                    nextStyleIdOverride = undefined;
+                    nextCustomStyleOverride = chosenCustom;
+                } else if (!selEl || chosenStyleId === '__custom__') {
+                    nextStyleIdOverride = '__none__';
+                    nextCustomStyleOverride = chosenCustom;
+                } else {
+                    nextStyleIdOverride = chosenStyleId;
+                    nextCustomStyleOverride = chosenStyleId === '__none__' ? '' : undefined;
+                }
+
+                const applyOverridesToSlot = (targetSlot) => {
+                    if (nextStyleIdOverride === undefined) delete targetSlot.styleIdOverride;
+                    else targetSlot.styleIdOverride = nextStyleIdOverride;
+                    if (nextCustomStyleOverride === undefined) delete targetSlot.customStyleOverride;
+                    else targetSlot.customStyleOverride = nextCustomStyleOverride;
+                };
+
+                (runtime.restyleDraftByKey ||= new Map()).delete(key);
+                runtime.restyleSlotKey = '';
+                runtime.editingSlotPromptKey = '';
+                runtime.aiRefineSlotKey = '';
+                runtime.openHiddenDescGroupId = '';
+
+                if (saveAsNew && Array.isArray(box?.groups)) {
+                    const startMeta = getActiveSessionMeta();
+                    const clonedSlot = {
+                        url: '',
+                        caption: srcSlot.caption || activeGroup.title || 'Иллюстрация',
+                        storyCaption: srcSlot.storyCaption || '',
+                        prompt: srcSlot.prompt || '',
+                        negativePrompt: srcSlot.negativePrompt || '',
+                        charsInFrame: srcSlot.charsInFrame || 'auto',
+                        aspectRatio: srcSlot.aspectRatio || '',
+                        resolvedAspect: '',
+                        matchContext: srcSlot.matchContext || '',
+                        error: '',
+                    };
+                    if (srcSlot.hiddenSlotDesc) clonedSlot.hiddenSlotDesc = srcSlot.hiddenSlotDesc;
+                    applyOverridesToSlot(clonedSlot);
+
+                    const newGroup = {
+                        id: `pag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                        createdAt: Date.now(),
+                        chatId: activeGroup.chatId || startMeta.chatId,
+                        characterKey: activeGroup.characterKey || startMeta.characterKey,
+                        characterName: activeGroup.characterName || startMeta.characterName || '',
+                        mesId,
+                        kind: activeGroup.kind || 'scene',
+                        allowCharacters: activeGroup.allowCharacters !== false,
+                        isComic: Boolean(activeGroup.isComic),
+                        isTextless: Boolean(activeGroup.isTextless),
+                        isArtPlusStory: Boolean(activeGroup.isArtPlusStory),
+                        sceneScope: activeGroup.sceneScope || 'from_scene',
+                        requestedAspectRatio: activeGroup.requestedAspectRatio || '',
+                        title: activeGroup.title || 'Иллюстрация',
+                        contextCategory: activeGroup.contextCategory || '',
+                        hiddenDescription: String(clonedSlot.hiddenSlotDesc || clonedSlot.storyCaption || activeGroup.hiddenDescription || ''),
+                        contextMode: 'none',
+                        images: [clonedSlot],
+                    };
+                    if (activeGroup.showCaptionUnderArt !== undefined) {
+                        newGroup.showCaptionUnderArt = Boolean(activeGroup.showCaptionUnderArt);
+                    }
+                    const insertIdx = Math.min(box.groups.length, Math.max(0, activeIdx + 1));
+                    box.groups.splice(insertIdx, 0, newGroup);
+                    box.activeIndex = insertIdx;
+                    runtime.openSlotMenuKey = '';
+                    await saveChatIfSameSession(startMeta.chatId);
+                    root.albumIndex.unshift(sanitizeGroupRecordForSettingsDiet(JSON.parse(JSON.stringify(newGroup))));
+                    if (root.albumIndex.length > 300) root.albumIndex.length = 300;
+                    saveRootConfig();
+                    await generateSingleSlotInGroup(mesId, newGroup.id, 0, null, { consumePinsOnSuccess: true });
+                } else {
+                    applyOverridesToSlot(srcSlot);
+                    await syncAlbumAndChatGroup(activeGroup.id, (g) => {
+                        if (g.images?.[sIdx]) applyOverridesToSlot(g.images[sIdx]);
+                    });
+                    await generateSingleSlotInGroup(mesId, activeGroup.id, sIdx, null, { consumePinsOnSuccess: true });
+                }
             } else if (act === 'run-ai-slot' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
                 const feedTa = host.querySelector(`textarea[data-slot-aifeed="${sIdx}"]`);
@@ -2797,6 +3177,7 @@ function mountSingleBotMessage(mesEl) {
                 runtime.openHiddenDescGroupId = runtime.openHiddenDescGroupId === key ? '' : key;
                 runtime.editingSlotPromptKey = '';
                 runtime.aiRefineSlotKey = '';
+                runtime.restyleSlotKey = '';
                 mountSingleBotMessage(mesEl);
             } else if (act === 'copy-hidden-desc' && activeGroup) {
                 const sIdx = Number(btn.dataset.sidx);
@@ -2860,6 +3241,7 @@ function mountSingleBotMessage(mesEl) {
                 runtime.editingSlotPromptKey = opening ? key : '';
                 runtime.openHiddenDescGroupId = '';
                 runtime.aiRefineSlotKey = '';
+                runtime.restyleSlotKey = '';
                 mountSingleBotMessage(mesEl);
                 if (opening) host.querySelector(`textarea[data-slot-prm="${sIdx}"]`)?.focus();
             } else if (act === 'del-slot' && activeGroup) {
@@ -2870,8 +3252,10 @@ function mountSingleBotMessage(mesEl) {
                 runtime.slotBusyKeys.delete(key);
                 runtime.slotStatusByKey.delete(key);
                 (runtime.manualPromptDraftByKey ||= new Map()).delete(key);
+                (runtime.restyleDraftByKey ||= new Map()).delete(key);
                 runtime.editingSlotPromptKey = '';
                 runtime.aiRefineSlotKey = '';
+                runtime.restyleSlotKey = '';
                 runtime.openHiddenDescGroupId = '';
                 runtime.openSlotMenuKey = '';
                 if (sIdx >= 0 && sIdx < activeGroup.images.length) {
@@ -2999,8 +3383,10 @@ function renderHomeDashboardHtml(root, profInfo) {
     const userOn = cfg.sendUserAvatar !== false;
     const heroPhotosLbl = (charOn && userOn) ? 'Фото Персонажа и Персоны' : (charOn ? 'Фото Персонажа' : (userOn ? 'Фото Персоны' : 'Без фото героев'));
     const activePinsCnt = (root.pinnedContextArts || []).filter((p) => p?.url && (p.remainingUses === -1 || Number(p.remainingUses) > 0)).length;
-    const autoArtLbl = cfg.comicAutoContinuity !== false ? 'Одежда: Авто 1 раз' : 'Одежда: вручную';
+    const autoArtLbl = cfg.comicAutoContinuity === true ? 'Одежда: Авто 1 раз' : 'Одежда: вручную';
     const densityShort = ({ auto: 'Авто', max_almanac: 'Богатая мозаика', balanced: 'Средний лист', focused: 'Крупный фокус' }[cfg.conceptDensity || 'max_almanac'] || 'Богатая мозаика');
+    const homeModelInfo = getActiveImageModelReferenceInfo(cfg.imageSource || 'auto', cfg.imageProfileId);
+    const homeModelBadge = homeModelInfo.model ? `${homeModelInfo.model} · ` : '';
 
     return `
         <div class="ps-page-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -3034,7 +3420,7 @@ function renderHomeDashboardHtml(root, profInfo) {
                     <div class="ps-row-ico">${ICONS.brush}</div>
                     <div class="ps-row-text">
                         <div class="ps-row-title">Шаг 3. Арт-генератор, Стиль и Референсы</div>
-                        <div class="ps-row-sub">${heroPhotosLbl} · ${autoArtLbl}${activePinsCnt > 0 ? ` (закреплено: ${activePinsCnt})` : ''}</div>
+                        <div class="ps-row-sub">${esc(homeModelBadge)}${heroPhotosLbl} · ${autoArtLbl}${activePinsCnt > 0 ? ` (закреплено: ${activePinsCnt})` : ''}</div>
                     </div>
                     <span class="ps-row-chev">${ICONS.right}</span>
                 </button>
@@ -3290,8 +3676,32 @@ function renderSubScreenHtml(root, profInfo) {
                 ` : `
                     <select class="ps-select" id="ps-profile-sel">
                         <option value="" ${!validProfileId ? 'selected' : ''}>Профиль: Активный (${esc(activeBucket?.activeProfileName || 'основной')})</option>
-                        ${profiles.map((p) => `<option value="${esc(p.id)}" ${validProfileId === p.id ? 'selected' : ''}>Профиль: ${esc(p.name || p.apiType)}</option>`).join('')}
+                        ${profiles.map((p) => `<option value="${esc(p.id)}" ${validProfileId === p.id ? 'selected' : ''}>Профиль: ${esc(p.name || p.apiType)}${p.model ? ` · ${esc(p.model)}` : ''}</option>`).join('')}
                     </select>
+
+                    ${(() => {
+                        const winModelInfo = getAvailableModelsForImageProfile(curSrc, validProfileId);
+                        if (!winModelInfo.supported) return '';
+                        if (runtime.siModelManualOpenWin) {
+                            return `
+                                <div style="display:flex;align-items:center;gap:6px;width:100%">
+                                    <input type="text" class="ps-in" id="ps-model-manual-in" value="${esc(runtime.siModelManualDraftWin || winModelInfo.currentModel || '')}" placeholder="Введите ID модели (например gpt-image-1)..." style="flex:1;min-width:0;height:36px !important" />
+                                    <button type="button" class="pa-mini-btn pa-on" data-ps="save-win-manual-model" style="height:36px;min-width:36px;justify-content:center;padding:0 10px;flex-shrink:0" title="Сохранить модель в профиль SillyImages">${ICONS.check}</button>
+                                    <button type="button" class="pa-mini-btn" data-ps="cancel-win-manual-model" style="height:36px;min-width:36px;justify-content:center;padding:0 9px;flex-shrink:0" title="Отмена">${ICONS.close}</button>
+                                </div>
+                            `;
+                        }
+                        return `
+                            <div style="display:flex;align-items:center;gap:6px;width:100%">
+                                <select class="ps-select" id="ps-model-sel" style="flex:1;min-width:0" title="Модель генерации (синхронизируется с профилем SillyImages)">
+                                    ${winModelInfo.models.length === 0 ? `<option value="">Модель: не выбрана (загрузите список или введите вручную)</option>` : ''}
+                                    ${winModelInfo.models.map((m) => `<option value="${esc(m.id)}" ${winModelInfo.currentModel === m.id ? 'selected' : ''}>Модель: ${esc(m.label || m.id)}</option>`).join('')}
+                                </select>
+                                <button type="button" class="pa-mini-btn" data-ps="fetch-win-models" style="height:36px;min-width:36px;justify-content:center;padding:0 9px;flex-shrink:0" title="Загрузить список моделей с API профиля" ${runtime.siModelsFetching ? 'disabled' : ''}>${runtime.siModelsFetching ? ICONS.spin : ICONS.refresh}</button>
+                                <button type="button" class="pa-mini-btn" data-ps="open-win-manual-model" style="height:36px;min-width:36px;justify-content:center;padding:0 9px;flex-shrink:0" title="Ввести название модели вручную">${ICONS.pen}</button>
+                            </div>
+                        `;
+                    })()}
 
                     <select class="ps-select" id="ps-style-sel">
                         <option value="" ${!cfg.imageStyleId ? 'selected' : ''}>Стиль рисовки: Активный (${esc(activeBucket?.activeStyleName || 'не выбран')})</option>
@@ -3372,8 +3782,8 @@ function renderSubScreenHtml(root, profInfo) {
 
                     <div class="ps-sub" style="margin-top:2px">Сохранение одежды с прошлого арта:</div>
                     <div class="ps-seg ps-seg-2">
-                        <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity !== false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="1">Авто: 1 раз (в Комикс)</button>
-                        <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity === false ? 'ps-on' : ''}" data-ps="set-cauto" data-val="0">Только вручную под фото</button>
+                        <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity === true ? 'ps-on' : ''}" data-ps="set-cauto" data-val="1">Авто: 1 раз (в Комикс)</button>
+                        <button type="button" class="ps-seg-btn ${cfg.comicAutoContinuity !== true ? 'ps-on' : ''}" data-ps="set-cauto" data-val="0">Только вручную под фото</button>
                     </div>
                     ${activePins.length > 0 ? `
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -4076,6 +4486,7 @@ function renderMainArtbookWindow() {
     // Bind dynamic inputs
     win.querySelector('#ps-new-preset-in')?.addEventListener('input', (e) => { runtime.newPresetName = e.target.value; });
     win.querySelector('#ps-profile-sel')?.addEventListener('change', (e) => {
+        runtime.siModelManualOpenWin = false;
         cfg.imageProfileId = e.target.value;
         const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
         if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
@@ -4085,6 +4496,43 @@ function renderMainArtbookWindow() {
         renderAllChatMessages();
         renderMainArtbookWindow();
     });
+    const applyWinModelAndSync = (nextModelVal) => {
+        const clean = String(nextModelVal || '').trim();
+        if (!clean) return false;
+        const res = setSillyImagesProfileModel(clean, cfg.imageSource || 'auto', cfg.imageProfileId);
+        if (!res.ok) {
+            if (typeof toastr !== 'undefined') toastr.warning(res.reason || 'Не удалось обновить модель.');
+            return false;
+        }
+        const nextInfo = getSupportedAspectRatiosForImageConfig(cfg.imageSource || 'auto', cfg.imageProfileId);
+        if (cfg.imageAspectRatio && cfg.imageAspectRatio !== 'ai_auto' && cfg.imageAspectRatio !== 'native') {
+            cfg.imageAspectRatio = coerceAspectToSupported(cfg.imageAspectRatio, nextInfo.supportedIds);
+        }
+        saveRootConfig();
+        renderAllChatMessages();
+        renderMainArtbookWindow();
+        return true;
+    };
+    win.querySelector('#ps-model-sel')?.addEventListener('change', (e) => {
+        applyWinModelAndSync(e.target.value);
+    });
+    const winManualModelIn = win.querySelector('#ps-model-manual-in');
+    if (winManualModelIn) {
+        winManualModelIn.addEventListener('input', () => { runtime.siModelManualDraftWin = winManualModelIn.value; });
+        winManualModelIn.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (applyWinModelAndSync(winManualModelIn.value)) {
+                    runtime.siModelManualOpenWin = false;
+                    renderMainArtbookWindow();
+                }
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                runtime.siModelManualOpenWin = false;
+                renderMainArtbookWindow();
+            }
+        });
+    }
     win.querySelector('#ps-style-sel')?.addEventListener('change', (e) => { cfg.imageStyleId = e.target.value; saveRootConfig(); renderAllChatMessages(); });
     win.querySelector('#ps-aspect-sel')?.addEventListener('change', (e) => { cfg.imageAspectRatio = e.target.value; saveRootConfig(); renderAllChatMessages(); });
     win.querySelector('#ps-send-char-chk')?.addEventListener('change', (e) => { cfg.sendCharAvatar = Boolean(e.target.checked); saveRootConfig(); });
@@ -4663,7 +5111,49 @@ function renderMainArtbookWindow() {
                 renderAllChatMessages();
                 renderMainArtbookWindow();
             }
-            else if (act === 'refresh-si') { await ensureLiveSillyImagesBridge(); renderAllChatMessages(); renderMainArtbookWindow(); }
+            else if (act === 'refresh-si') {
+                syncActiveSillyImagesToSavedProfile(cfg.imageSource || 'auto');
+                await ensureLiveSillyImagesBridge();
+                renderAllChatMessages();
+                renderMainArtbookWindow();
+            }
+            else if (act === 'fetch-win-models') {
+                if (runtime.siModelsFetching) return;
+                runtime.siModelsFetching = true;
+                renderMainArtbookWindow();
+                try {
+                    const res = await fetchImageModelsForProfile(cfg.imageSource || 'auto', cfg.imageProfileId);
+                    if (!res.ok) {
+                        if (typeof toastr !== 'undefined') toastr.info(res.reason || 'Не удалось загрузить модели.');
+                    } else if (typeof toastr !== 'undefined') {
+                        toastr.success(`Загружено моделей: ${res.count}`);
+                    }
+                } catch (err) {
+                    if (typeof toastr !== 'undefined') toastr.error(`Ошибка загрузки моделей: ${err?.message || err}`);
+                } finally {
+                    runtime.siModelsFetching = false;
+                    renderAllChatMessages();
+                    renderMainArtbookWindow();
+                }
+            }
+            else if (act === 'open-win-manual-model') {
+                const curInfo = getAvailableModelsForImageProfile(cfg.imageSource || 'auto', cfg.imageProfileId);
+                runtime.siModelManualOpenWin = true;
+                runtime.siModelManualDraftWin = curInfo.currentModel || '';
+                renderMainArtbookWindow();
+                win.querySelector('#ps-model-manual-in')?.focus();
+            }
+            else if (act === 'cancel-win-manual-model') {
+                runtime.siModelManualOpenWin = false;
+                renderMainArtbookWindow();
+            }
+            else if (act === 'save-win-manual-model') {
+                const val = win.querySelector('#ps-model-manual-in')?.value ?? runtime.siModelManualDraftWin;
+                if (applyWinModelAndSync(val)) {
+                    runtime.siModelManualOpenWin = false;
+                    renderMainArtbookWindow();
+                }
+            }
             else if (act === 'set-siref-ui') {
                 const m = btn.dataset.mode;
                 if (m === 'off') { cfg.useExtraSiRefs = false; cfg.imageRefMode = 'off'; }

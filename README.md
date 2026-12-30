@@ -1,4 +1,4 @@
-# Pocket Artbook — v1.9.0-beta
+# Pocket Artbook — v1.9.4-beta
 
 **[Русская документация (README.ru.md)](./README.ru.md)**
 
@@ -17,12 +17,13 @@ An in-chat illustration, character portrait, multi-panel comic, and concept-shee
   - **Concept Sheets & World Art:** character concept sheets (with configurable block count and numbering), standalone locations, items, and maps (automatically excluding character portrait references), plus custom preset buttons with optional Vision-LLM layout analysis from an example sheet.
 - **Flexible Text-LLM Prompt Assembly:**
   - Supports both **Active Preset** mode (preserving your RP preset, definitions, Persona, and Lorebooks) and **JSON Schema** mode, with an independent streaming toggle and selectable chat history depth (`0–500` messages or full chat).
-  - Refinement notes take top priority when composing the visual prompt, with an optional toggle for AI-generated negative prompts and configurable on-art lettering language (`Textless`, `Auto`, `Russian`, `English`, or custom).
+  - Refinement notes take top priority when composing the visual prompt; the text LLM receives your active style inside a `<STYLE>` reference block so it can harmonize scene details and atmosphere with your aesthetic without repeating the style text itself (which the system attaches automatically), with an optional toggle for AI-generated negative prompts and configurable on-art lettering language (`Textless`, `Auto`, `Russian`, `English`, or custom).
 - **Direct `SillyImages` & Fork Delegation:**
-  - Automatically picks up connection profiles, models, aspect ratios, styles, negative prompts, and reference collections (Lorebooks, character libraries, NPCs, avatars, and Wardrobe) without duplicating API keys.
+  - Two-way profile and model sync: switch connection profiles, fetch live model lists from your provider/proxy, or enter custom model IDs directly in Step 3 or the in-chat "Extra Settings" drawer without manually re-saving profiles inside `SillyImages`.
+  - Automatically picks up aspect ratios, styles, negative prompts, and reference collections (Lorebooks, character libraries, NPCs, avatars, and Wardrobe) without duplicating API keys.
   - Never hijacks network requests or wraps providers in artificial stall timers: request formatting and HTTP delivery are handled directly by your installed `SillyImages` / fork (including live updates to its "Show Last Request" debug view).
 - **Clean In-Chat Viewer & Server Album:**
-  - Frameless book-style illustrations inside chat messages with a compact corner menu for quick edits, redraws, English prompt inspection, outfit pinning, and one-click bot visibility toggling.
+  - Frameless book-style illustrations inside chat messages with a compact corner menu for AI edits, redraws, per-frame style switching from the existing prompt ("Another Style" — replacing in place or saving as a sibling art next to the original), English prompt inspection, outfit pinning, and one-click bot visibility toggling.
   - Fullscreen lightbox with smooth zoom and frame navigation, lossless saving to a dedicated server-side **Album**, 15 UI themes (plus Tavern theme inheritance), and a built-in request Inspector `>_`.
 
 ---

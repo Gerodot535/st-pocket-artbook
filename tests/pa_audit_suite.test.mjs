@@ -37,6 +37,7 @@ import {
     normalizeAiAspectRatioChoice,
     parseResilientBatchJson,
     injectArtbookIntoOutgoingPrompt,
+    sanitizeGroupRecordForSettingsDiet,
 } from '../modules/pa_runtime_helpers.js';
 import {
     buildPresetAlignedMessages,
@@ -214,12 +215,12 @@ await test('13. All 12 rendered Studio & Album views render cleanly with ZERO "u
     }
 });
 
-await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.9.0-beta', () => {
+await test('14. CHANGELOG.md, README.md, README.ru.md, and manifest.json match current version v1.9.4-beta', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '1.9.0-beta');
-    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.9.0-beta]'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.9.0-beta'));
-    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.9.0-beta'));
+    assert.equal(manifest.version, '1.9.4-beta');
+    assert.ok(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').includes('[1.9.4-beta]'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes('v1.9.4-beta'));
+    assert.ok(fs.readFileSync(path.join(ROOT, 'README.ru.md'), 'utf8').includes('v1.9.4-beta'));
 });
 
 // ── LAYER 2: DIRECTOR PROMPTS, MODES, COMICS, CONCEPTS & ASPECT RATIOS (Tests 15-36) ──
@@ -315,14 +316,14 @@ await test('28. Comic preset Bara & all 6 comic formats encourage creative visua
         assert.match(rules, /USER GLOBAL COMIC PREFERENCE: Extra dynamic/);
     }
     const bara = buildComicFormatRules('bara');
-    assert.match(bara, /BARA MANGA \/ BARA COMIC/);
+    assert.match(bara, /BARA MANGA \/ BARA COMIC/i);
 });
 
 await test('29. Comic delivery: single_page with speech bubbles', () => {
     const t = buildInstantArtbookTask({ actionKind: 'comic', comicDelivery: 'single_page', comicPreset: 'bara', artCount: 1 });
     assert.equal(t.isArtPlusStory, false);
     assert.match(t.user, /MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS/);
-    assert.match(t.user, /BARA MANGA/);
+    assert.match(t.user, /BARA MANGA/i);
 });
 
 await test('30. Comic delivery: art_plus_story (1 silent multi-panel page + literary prose)', () => {
@@ -911,8 +912,10 @@ await test('76. ALL_MODES_ROUTING_VERIFIED: Every builtin mode, all 6 comic pres
         for (const task of [viaActionKind, viaKindAlias]) {
             assert.ok(!task.user.includes('PURE CINEMATIC SCENE ILLUSTRATION'), 'Comic preset must NEVER fall back to Pure Scene!');
             assert.ok(task.user.includes('MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS'));
+            assert.ok(task.user.includes('COMIC REQUEST:'));
             assert.ok(task.user.includes('VISIBLE DRAWN SPEECH BUBBLES'));
-            assert.ok(task.user.includes('Panel 1:'));
+            assert.ok(!task.user.includes('Panel 1:'), 'Must NOT force Panel 1 / Panel 2 example stamps!');
+            assert.ok(!/clean gutters/i.test(task.user), 'Must NOT lock comic layouts into uniform clean-gutter boxes!');
             assert.ok(!/3-5 varied panels|3-6 varied dynamic panels/i.test(task.user), 'Must NOT hardcode panel count!');
         }
     }
@@ -1839,5 +1842,186 @@ await test('102. OpenAI /edits pure delegation to installed fork: direct edit di
     }
 });
 
-console.log(`\nAll ${passed}/102 Pocket Artbook v1.9.0-beta Comprehensive Audit Tests PASSED!`);
-assert.equal(passed, 102, 'Must run all 102 tests');
+await test('103. Two-way SillyImages profile & model sync (2A): live unsaved active profile pickup, strict non-active isolation, fetchModels & direct profile write-back', async () => {
+    const {
+        resolveIsolatedImageConfig,
+        getAvailableModelsForImageProfile,
+        fetchImageModelsForProfile,
+        setSillyImagesProfileModel,
+        __clearProfileModelsCacheForTests,
+    } = await import('../modules/pab_art_engine.js');
+
+    __clearProfileModelsCacheForTests();
+    let savedCount = 0;
+    const mockIig = {
+        enabled: true,
+        apiType: 'openai',
+        endpoint: 'https://proxy-a.example.com/v1',
+        apiKey: 'KEY_A',
+        model: 'gpt-image-1', // Unsaved live edit on top-level while p_a still had old model!
+        activeConnectionProfileId: 'p_a',
+        connectionProfiles: [
+            {
+                id: 'p_a',
+                name: 'Main Proxy',
+                apiType: 'openai',
+                endpoint: 'https://proxy-a.example.com/v1',
+                apiKey: 'KEY_A',
+                model: 'gemini-2.5-flash-image',
+            },
+            {
+                id: 'p_b',
+                name: 'Second Proxy',
+                apiType: 'openai',
+                endpoint: 'https://proxy-b.example.com/v1',
+                apiKey: 'KEY_B',
+                model: 'flux-1-dev',
+            },
+        ],
+    };
+
+    setTestTavernContext({
+        extensionSettings: { inline_image_gen: mockIig },
+        saveSettingsDebounced: () => { savedCount += 1; },
+    });
+
+    __setLiveSillyImagesBridgeForTests({
+        getProviderById: (id) => (id === 'openai' ? {
+            id: 'openai',
+            fetchModels: async (s) => (s.apiKey === 'KEY_B'
+                ? ['flux-1-dev', 'flux-1.1-pro']
+                : ['gpt-image-1', 'gemini-nano-banana-3']),
+        } : null),
+    });
+
+    try {
+        // 1) Even when explicitly selecting p_a by ID, unsaved live model from SillyImages is picked up immediately
+        const resolvedActiveExplicit = resolveIsolatedImageConfig(mockIig, 'p_a');
+        assert.equal(resolvedActiveExplicit.model, 'gpt-image-1');
+        assert.equal(resolvedActiveExplicit.apiKey, 'KEY_A');
+
+        // 2) Non-active profile p_b remains 100% isolated from active top-level fields
+        const resolvedOther = resolveIsolatedImageConfig(mockIig, 'p_b');
+        assert.equal(resolvedOther.model, 'flux-1-dev');
+        assert.equal(resolvedOther.apiKey, 'KEY_B');
+
+        // 3) Fetching models for non-active profile p_b uses p_b credentials without mutating active profile
+        const fetchedB = await fetchImageModelsForProfile('auto', 'p_b');
+        assert.equal(fetchedB.ok, true);
+        assert.deepEqual(fetchedB.models.map((m) => m.id), ['flux-1-dev', 'flux-1.1-pro']);
+
+        // 4) Writing model to active profile updates BOTH connectionProfiles[] and top-level SillyImages settings + triggers save
+        const writeActive = setSillyImagesProfileModel('gemini-nano-banana-3', 'auto', 'p_a');
+        assert.equal(writeActive.ok, true);
+        assert.equal(mockIig.model, 'gemini-nano-banana-3');
+        assert.equal(mockIig.connectionProfiles[0].model, 'gemini-nano-banana-3');
+        assert.equal(mockIig.connectionProfiles[1].model, 'flux-1-dev');
+        assert.equal(savedCount, 1);
+
+        // 5) Writing model to non-active profile p_b updates ONLY p_b without overwriting active top-level model
+        const writeOther = setSillyImagesProfileModel('flux-1.1-pro', 'auto', 'p_b');
+        assert.equal(writeOther.ok, true);
+        assert.equal(mockIig.connectionProfiles[1].model, 'flux-1.1-pro');
+        assert.equal(mockIig.model, 'gemini-nano-banana-3');
+        assert.equal(getAvailableModelsForImageProfile('auto', 'p_b').currentModel, 'flux-1.1-pro');
+        assert.equal(savedCount, 2);
+    } finally {
+        __clearProfileModelsCacheForTests();
+        __setLiveSillyImagesBridgeForTests(null);
+        setTestTavernContext(null);
+    }
+});
+
+await test('104. Style Harmony <STYLE> reference block for Text AI: resolved from SillyImages / Native SD, omitted when style is off, and guides harmony without paraphrasing', async () => {
+    const { resolveActiveArtStyleText } = await import('../modules/pab_art_engine.js');
+    const { buildRefineSingleSlotPromptTask } = await import('../modules/pa_prompts.js');
+
+    setTestTavernContext({
+        extensionSettings: {
+            inline_image_gen: {
+                enabled: true,
+                apiType: 'openai',
+                activeStyleId: 'st_ink',
+                styles: [
+                    { id: 'st_ink', name: 'Ink Wash', prompt: '[STYLE: delicate sumi-e ink wash, soft rice paper grain]' },
+                    { id: 'st_oil', name: 'Classic Oil', value: 'warm chiaroscuro oil painting' },
+                ],
+                connectionProfiles: [{ id: 'p1', name: 'Main', apiType: 'openai', apiKey: 'sk', model: 'gpt-image-1' }],
+                activeConnectionProfileId: 'p1',
+            },
+        },
+    });
+
+    try {
+        // 1) Active style from SillyImages (stripped of outer [STYLE: ...] wrapper)
+        assert.equal(
+            resolveActiveArtStyleText('auto', { imageStyleId: '' }),
+            'delicate sumi-e ink wash, soft rice paper grain',
+        );
+        // 2) Explicitly selected style by ID
+        assert.equal(
+            resolveActiveArtStyleText('auto', { imageStyleId: 'st_oil' }),
+            'warm chiaroscuro oil painting',
+        );
+        // 3) Explicitly disabled style (__none__) -> empty string (0 extra tokens)
+        assert.equal(resolveActiveArtStyleText('auto', { imageStyleId: '__none__' }), '');
+
+        // 4) Task with attached style passes <STYLE>...</STYLE> and harmony guidance
+        const withStyleTask = buildInstantArtbookTask({
+            actionKind: 'comic',
+            comicPreset: 'manga',
+            attachedStyleText: 'delicate sumi-e ink wash, soft rice paper grain',
+            transportMode: 'prefill_user_msg',
+        });
+        assert.ok(withStyleTask.user.includes('<STYLE>\ndelicate sumi-e ink wash, soft rice paper grain\n</STYLE>'));
+        assert.match(withStyleTask.user, /system will automatically attach the <STYLE> block/i);
+        assert.match(withStyleTask.user, /rather than repeating, copying, paraphrasing, or re-describing/i);
+
+        // 5) Refine prompt task also receives <STYLE> harmony reference
+        const refineTask = buildRefineSingleSlotPromptTask({
+            currentPrompt: 'SUBJECT: warrior on rooftop',
+            userFeedback: 'Add rain',
+            attachedStyleText: 'warm chiaroscuro oil painting',
+        });
+        assert.ok(refineTask.user.includes('<STYLE>\nwarm chiaroscuro oil painting\n</STYLE>'));
+
+        // 6) Task without style emits zero <STYLE> block
+        const noStyleTask = buildInstantArtbookTask({
+            actionKind: 'scene',
+            attachedStyleText: '',
+        });
+        assert.ok(!noStyleTask.user.includes('<STYLE>'));
+    } finally {
+        setTestTavernContext(null);
+    }
+});
+
+await test('105) Per-frame "Another Style" button preserves style overrides & negativePrompt in diet sanitizer without mutating global style', async () => {
+    const sanitized = sanitizeGroupRecordForSettingsDiet({
+        id: 'pag_restyle_test',
+        title: 'Бицепс-сердце Горо Ибуки',
+        hiddenDescription: 'Горо в онсэне',
+        images: [{
+            url: '/user/images/PocketArtbook/goro.png',
+            caption: 'Горо',
+            prompt: 'SUBJECT: muscular oni smiling with bicep heart pose in hot spring',
+            negativePrompt: 'blurry, extra fingers',
+            styleIdOverride: 'style_watercolor_01',
+            customStyleOverride: 'soft ink wash',
+            charsInFrame: 'char',
+        }],
+    });
+    assert.equal(sanitized.images.length, 1);
+    assert.equal(sanitized.images[0].negativePrompt, 'blurry, extra fingers');
+    assert.equal(sanitized.images[0].styleIdOverride, 'style_watercolor_01');
+    assert.equal(sanitized.images[0].customStyleOverride, 'soft ink wash');
+
+    const entrySrc = fs.readFileSync(path.join(ROOT, 'pa_entry.js'), 'utf8');
+    assert.ok(entrySrc.includes('data-pa="toggle-restyle-slot"'), 'Must render toggle-restyle-slot button');
+    assert.ok(entrySrc.includes('<span>Другой стиль</span>'), 'Button label must be "Другой стиль"');
+    assert.ok(entrySrc.includes('data-pa="run-restyle-slot"'), 'Must render run-restyle-slot action');
+    assert.ok(entrySrc.includes('Сохранить новым артом рядом'), 'Must include optional save-as-new-art checkbox');
+});
+
+console.log(`\nAll ${passed}/105 Pocket Artbook v1.9.4-beta Comprehensive Audit Tests PASSED!`);
+assert.equal(passed, 105, 'Must run all 105 tests');

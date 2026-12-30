@@ -9,7 +9,7 @@ import {
     lastRequestDiagnostics,
     sanitizeUrlForLog,
     urlToDataUrl,
-} from './pab_core_utils.js?v=1.9.0-beta-my8r7esm';
+} from './pab_core_utils.js?v=1.9.4-beta-my921su5';
 
 // ── SILLYIMAGES & PROVIDER ADAPTER ──
 
@@ -332,6 +332,10 @@ export async function ensureLiveSillyImagesBridge({ forceReload = false } = {}) 
                     normalizeQualityForModel: capsMod?.normalizeQualityForModel,
                     setLastRequestSnapshot: typeof settingsMod?.setLastRequestSnapshot === 'function' ? settingsMod.setLastRequestSnapshot : null,
                     iigLog: typeof settingsMod?.iigLog === 'function' ? settingsMod.iigLog : null,
+                    saveCurrentIntoProfile: typeof settingsMod?.saveCurrentIntoProfile === 'function' ? settingsMod.saveCurrentIntoProfile : null,
+                    NAISTERA_MODELS: Array.isArray(settingsMod?.NAISTERA_MODELS) ? settingsMod.NAISTERA_MODELS : null,
+                    NOVELAI_MODELS: Array.isArray(settingsMod?.NOVELAI_MODELS) ? settingsMod.NOVELAI_MODELS : null,
+                    CONNECTION_FIELDS: Array.isArray(settingsMod?.CONNECTION_FIELDS) ? settingsMod.CONNECTION_FIELDS : null,
                     MAX_ADDITIONAL_REFERENCES: Number(settingsMod?.MAX_ADDITIONAL_REFERENCES) || 256,
                     MAX_GENERATION_REFERENCE_IMAGES: Number(settingsMod?.MAX_GENERATION_REFERENCE_IMAGES) || 5,
                 };
@@ -1343,10 +1347,15 @@ export function resolveIsolatedImageConfig(cfgBase, requestedProfileId = '') {
         'connectionProfiles', 'activeConnectionProfileId', 'styles', 'stylePresets', 'activeStyleId',
         'negativePrompts', 'activeNegativePromptId', 'references', 'additionalReferences', 'logs',
     ]);
-    const useLiveBase = !explicitId && Boolean(cfgBase.apiKey || cfgBase.endpoint || cfgBase.model || !activeNamedProfile);
-    const mergedSource = explicitId
-        ? { ...(selectedProfile || {}) }
-        : { ...(activeNamedProfile || {}), ...(useLiveBase ? cfgBase : {}) };
+    const targetNamedProfile = selectedProfile || activeNamedProfile;
+    const isTargetActiveProfile = !explicitId
+        || Boolean(cfgBase.activeConnectionProfileId && explicitId === cfgBase.activeConnectionProfileId);
+    const useLiveBase = isTargetActiveProfile && Boolean(
+        cfgBase.apiKey || cfgBase.endpoint || cfgBase.model || cfgBase.naisteraModel || cfgBase.novelaiModel || !targetNamedProfile,
+    );
+    const mergedSource = isTargetActiveProfile
+        ? { ...(targetNamedProfile || {}), ...(useLiveBase ? cfgBase : {}) }
+        : { ...(selectedProfile || {}) };
 
     const isolatedConn = {};
     for (const [key, defVal] of Object.entries(SILLYIMAGES_DEFAULT_CONNECTION_FIELDS)) {
@@ -1360,20 +1369,20 @@ export function resolveIsolatedImageConfig(cfgBase, requestedProfileId = '') {
         }
     }
     // If top-level cfgBase had factory default '1K' while activeNamedProfile explicitly saved '2K'/'4K'/etc. for the same model, keep profile's resolution
-    if (!explicitId && activeNamedProfile && activeNamedProfile.model === isolatedConn.model) {
-        if (activeNamedProfile.imageSize && activeNamedProfile.imageSize !== '1K' && cfgBase.imageSize === '1K') {
+    if (isTargetActiveProfile && targetNamedProfile && targetNamedProfile.model === isolatedConn.model) {
+        if (targetNamedProfile.imageSize && targetNamedProfile.imageSize !== '1K' && cfgBase.imageSize === '1K') {
             // Respect whichever was actually configured: in SillyImages UI edits write to both cfgBase and activeNamedProfile;
             // only recover activeNamedProfile.imageSize when cfgBase lacks own explicit sync.
             if (!Object.prototype.hasOwnProperty.call(cfgBase, 'imageSize')) {
-                isolatedConn.imageSize = activeNamedProfile.imageSize;
+                isolatedConn.imageSize = targetNamedProfile.imageSize;
             }
         }
     }
 
-    isolatedConn.apiKey = explicitId
+    isolatedConn.apiKey = !isTargetActiveProfile
         ? String(selectedProfile?.apiKey ?? '')
         : String(mergedSource?.apiKey ?? '');
-    const rawEp = explicitId
+    const rawEp = !isTargetActiveProfile
         ? String(selectedProfile?.endpoint ?? '')
         : String(mergedSource?.endpoint ?? '');
     isolatedConn.rawConfiguredEndpoint = rawEp;
@@ -3532,3 +3541,517 @@ export async function generateCharacterPortrait(visualPrompt, options = {}) {
         );
     });
 }
+
+// ============================================================================
+// TWO-WAY SILLYIMAGES PROFILE & MODEL SYNC (2A)
+// ============================================================================
+
+const DEFAULT_NOVELAI_MODEL_OPTIONS = Object.freeze([
+    { id: 'nai-diffusion-5-full', label: 'NAI Diffusion V5 (Full)' },
+    { id: 'nai-diffusion-5-full-medium', label: 'NAI Diffusion V5 (Full Medium)' },
+    { id: 'nai-diffusion-5-curated', label: 'NAI Diffusion V5 (Curated)' },
+    { id: 'nai-diffusion-4-5-full', label: 'NAI Diffusion V4.5 (Full)' },
+    { id: 'nai-diffusion-4-5-curated', label: 'NAI Diffusion V4.5 (Curated)' },
+    { id: 'nai-diffusion-4-full', label: 'NAI Diffusion V4 (Full)' },
+    { id: 'nai-diffusion-4-curated-preview', label: 'NAI Diffusion V4 (Curated)' },
+    { id: 'nai-diffusion-3', label: 'NAI Diffusion V3' },
+    { id: 'nai-diffusion-furry-3', label: 'NAI Diffusion Furry V3' },
+]);
+
+const DEFAULT_NAISTERA_MODEL_IDS = Object.freeze([
+    'nano-banana-2',
+    'nano-banana-3',
+    'nano-banana-2-lite',
+    'novelai-v4.5',
+    'novelai-v5',
+]);
+
+const FALLBACK_IMAGE_MODEL_KEYWORDS = Object.freeze([
+    'dall-e', 'midjourney', 'mj', 'journey', 'stable-diffusion', 'sdxl', 'flux',
+    'imagen', 'drawing', 'paint', 'image', 'seedream', 'hidream', 'dreamshaper',
+    'ideogram', 'nano-banana', 'nano banana', 'nano_banana', 'nanobanana', 'gpt-image', 'wanx', 'qwen', 'grok',
+]);
+
+const fetchedProfileModelsCache = new Map();
+
+export function __clearProfileModelsCacheForTests() {
+    fetchedProfileModelsCache.clear();
+}
+
+function buildProfileModelsCacheKey(bucketKey, imgCfg) {
+    const pid = String(imgCfg?.profileId || '__active__');
+    const api = String(imgCfg?.apiType || '').toLowerCase();
+    const ep = String(imgCfg?.endpoint || '').toLowerCase();
+    return `${bucketKey || 'iig'}::${pid}::${api}::${ep}`;
+}
+
+function normalizeModelOptionEntry(item) {
+    if (!item) return null;
+    if (typeof item === 'string') {
+        const id = item.trim();
+        if (!id || id === '__custom__') return null;
+        return { id, label: id };
+    }
+    if (typeof item === 'object') {
+        const id = String(item.id ?? item.value ?? item.name ?? '').trim();
+        if (!id || id === '__custom__') return null;
+        const rawLabel = String(item.label ?? item.text ?? item.displayName ?? id).trim();
+        return { id, label: rawLabel || id };
+    }
+    return null;
+}
+
+function getNovelAiStandardOptionList() {
+    const raw = Array.isArray(liveSillyImagesBridge?.NOVELAI_MODELS)
+        ? liveSillyImagesBridge.NOVELAI_MODELS
+        : DEFAULT_NOVELAI_MODEL_OPTIONS;
+    const out = [];
+    for (const entry of raw) {
+        const norm = normalizeModelOptionEntry(entry);
+        if (norm) out.push(norm);
+    }
+    return out;
+}
+
+function getNaisteraFallbackOptionList() {
+    const raw = Array.isArray(liveSillyImagesBridge?.NAISTERA_MODELS)
+        ? liveSillyImagesBridge.NAISTERA_MODELS
+        : DEFAULT_NAISTERA_MODEL_IDS;
+    const out = [];
+    for (const entry of raw) {
+        const norm = normalizeModelOptionEntry(entry);
+        if (norm) out.push(norm);
+    }
+    return out;
+}
+
+function applyModelValueToSillyImagesObject(targetObj, apiType, cleanModel) {
+    if (!targetObj || typeof targetObj !== 'object') return;
+    const api = String(apiType || targetObj.apiType || '').toLowerCase().trim();
+    if (api === 'naistera') {
+        targetObj.naisteraModel = cleanModel;
+        targetObj.model = cleanModel;
+        return;
+    }
+    if (api === 'novelai') {
+        const stdIds = new Set(getNovelAiStandardOptionList().map((o) => o.id));
+        if (stdIds.has(cleanModel)) {
+            targetObj.novelaiModel = cleanModel;
+            targetObj.model = cleanModel;
+        } else {
+            targetObj.novelaiModel = '__custom__';
+            targetObj.novelaiCustomModel = cleanModel;
+            targetObj.model = cleanModel;
+        }
+        return;
+    }
+    targetObj.model = cleanModel;
+}
+
+function copyDefinedConnectionFieldsToProfile(cfgBase, profileObj) {
+    if (!cfgBase || !profileObj) return;
+    const keys = Array.isArray(liveSillyImagesBridge?.CONNECTION_FIELDS)
+        ? liveSillyImagesBridge.CONNECTION_FIELDS
+        : Object.keys(SILLYIMAGES_DEFAULT_CONNECTION_FIELDS);
+    for (const key of keys) {
+        if (key === 'id' || key === 'name') continue;
+        if (Object.prototype.hasOwnProperty.call(cfgBase, key) && cfgBase[key] !== undefined) {
+            profileObj[key] = cfgBase[key];
+        }
+    }
+}
+
+function syncSillyImagesDomModelField(apiType, cleanModel) {
+    if (!isRealBrowserRuntime() || !cleanModel) return;
+    try {
+        const api = String(apiType || '').toLowerCase().trim();
+        const candidates = api === 'naistera'
+            ? ['#iig_naistera_model', '#iig_model']
+            : (api === 'novelai' ? ['#iig_novelai_model', '#iig_model'] : ['#iig_model']);
+        for (const sel of candidates) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            if (el.tagName === 'SELECT') {
+                const exists = Array.from(el.options || []).some((opt) => opt.value === cleanModel);
+                if (!exists) {
+                    const opt = document.createElement('option');
+                    opt.value = cleanModel;
+                    opt.textContent = cleanModel;
+                    el.appendChild(opt);
+                }
+                el.value = cleanModel;
+            } else if (el.tagName === 'INPUT') {
+                el.value = cleanModel;
+            }
+        }
+    } catch {}
+}
+
+export function resolveActiveArtStyleText(sourcePref = 'auto', {
+    imageProfileId = '',
+    imageStyleId = '',
+    stSdCustomStyle = '',
+} = {}) {
+    try {
+        if (sourcePref === 'off') return '';
+        if (isNativeStSdActive(sourcePref)) {
+            return String(stSdCustomStyle || '')
+                .replace(/^\[?\s*STYLE\s*:\s*/i, '')
+                .replace(/\]\s*$/, '')
+                .trim();
+        }
+        if (imageStyleId === '__none__') return '';
+        const picked = pickEffectiveBucket(sourcePref);
+        if (!picked?.cfg) return '';
+        const imgCfg = resolveIsolatedImageConfig(picked.cfg, imageProfileId);
+        const stylesArr = Array.isArray(imgCfg.styles) ? imgCfg.styles : [];
+        const chosenStyle = (imageStyleId && stylesArr.find((s) => s && s.id === imageStyleId))
+            || (!imageStyleId ? stylesArr.find((s) => s && s.id === imgCfg.activeStyleId) : null);
+        let rawStyle = String(
+            chosenStyle?.value ?? chosenStyle?.prompt ?? chosenStyle?.style ?? chosenStyle?.promptPrefix ?? '',
+        ).trim();
+        if (!rawStyle && !imageStyleId && imgCfg.slayStyle) {
+            rawStyle = String(imgCfg.slayStyle).trim();
+        }
+        return rawStyle.replace(/^\[?\s*STYLE\s*:\s*/i, '').replace(/\]\s*$/, '').trim();
+    } catch {
+        return '';
+    }
+}
+
+export function syncActiveSillyImagesToSavedProfile(sourcePref = 'auto') {
+    if (sourcePref === 'off' || isNativeStSdActive(sourcePref)) return { ok: false };
+    const picked = pickEffectiveBucket(sourcePref);
+    if (!picked?.cfg) return { ok: false };
+    const cfgBase = picked.cfg;
+    const profiles = Array.isArray(cfgBase.connectionProfiles) ? cfgBase.connectionProfiles : [];
+    const activeProf = cfgBase.activeConnectionProfileId
+        ? profiles.find((p) => p && p.id === cfgBase.activeConnectionProfileId)
+        : null;
+    if (!activeProf) return { ok: false };
+    copyDefinedConnectionFieldsToProfile(cfgBase, activeProf);
+    const ctx = getTavernContext();
+    if (typeof ctx?.saveSettingsDebounced === 'function') {
+        ctx.saveSettingsDebounced();
+    }
+    return { ok: true, profileId: activeProf.id, model: resolveBucketModel(activeProf) };
+}
+
+export function getAvailableModelsForImageProfile(sourcePref = 'auto', requestedProfileId = '') {
+    const empty = {
+        supported: false,
+        bucketKey: '',
+        profileId: '',
+        profileName: '',
+        isActiveProfile: false,
+        apiType: '',
+        rawEndpoint: false,
+        currentModel: '',
+        models: [],
+        hasCachedFetch: false,
+    };
+    try {
+        if (sourcePref === 'off' || isNativeStSdActive(sourcePref)) return empty;
+        const picked = pickEffectiveBucket(sourcePref);
+        if (!picked?.cfg) return empty;
+        const cfgBase = picked.cfg;
+        const imgCfg = resolveIsolatedImageConfig(cfgBase, requestedProfileId);
+        const apiType = String(imgCfg.apiType || '').toLowerCase().trim();
+        const currentModel = resolveBucketModel(imgCfg);
+        const explicitId = String(requestedProfileId || '').trim();
+        const isActiveProfile = !explicitId
+            || Boolean(cfgBase.activeConnectionProfileId && imgCfg.profileId === cfgBase.activeConnectionProfileId);
+
+        const cacheKey = buildProfileModelsCacheKey(picked.key, imgCfg);
+        const cached = fetchedProfileModelsCache.get(cacheKey);
+        const seen = new Map();
+        const pushOpt = (entry) => {
+            const norm = normalizeModelOptionEntry(entry);
+            if (!norm) return;
+            if (!seen.has(norm.id)) {
+                seen.set(norm.id, norm);
+            } else if (norm.label !== norm.id && seen.get(norm.id).label === norm.id) {
+                seen.set(norm.id, norm);
+            }
+        };
+
+        if (currentModel) pushOpt(currentModel);
+        if (Array.isArray(cached)) {
+            for (const item of cached) pushOpt(item);
+        }
+        if (apiType === 'novelai') {
+            for (const item of getNovelAiStandardOptionList()) pushOpt(item);
+        } else if (apiType === 'naistera') {
+            for (const item of getNaisteraFallbackOptionList()) pushOpt(item);
+        }
+
+        // Include models already configured in sibling profiles pointing to the same provider & endpoint
+        const allProfiles = Array.isArray(cfgBase.connectionProfiles) ? cfgBase.connectionProfiles : [];
+        for (const p of allProfiles) {
+            if (!p || typeof p !== 'object') continue;
+            const pApi = String(p.apiType || '').toLowerCase().trim();
+            const pEp = normalizeProviderEndpoint(pApi, String(p.endpoint || ''));
+            if (pApi === apiType && pEp === String(imgCfg.endpoint || '')) {
+                const pm = resolveBucketModel(p);
+                if (pm) pushOpt(pm);
+            }
+        }
+
+        // Harvest already populated options from SillyImages settings DOM if this is the active profile
+        if (isActiveProfile && isRealBrowserRuntime()) {
+            try {
+                const domSel = document.querySelector(
+                    apiType === 'naistera' ? '#iig_naistera_model' : (apiType === 'novelai' ? '#iig_novelai_model' : '#iig_model'),
+                );
+                if (domSel && domSel.tagName === 'SELECT') {
+                    for (const opt of Array.from(domSel.options || [])) {
+                        const val = String(opt.value || '').trim();
+                        if (!val || val === '__custom__' || val.startsWith('--')) continue;
+                        pushOpt({ id: val, label: String(opt.textContent || val).trim() || val });
+                    }
+                }
+            } catch {}
+        }
+
+        return {
+            supported: true,
+            bucketKey: picked.key,
+            profileId: imgCfg.profileId || '',
+            profileName: imgCfg.profileName || 'Default',
+            isActiveProfile,
+            apiType,
+            rawEndpoint: Boolean(imgCfg.rawEndpoint),
+            currentModel,
+            models: Array.from(seen.values()),
+            hasCachedFetch: Array.isArray(cached) && cached.length > 0,
+        };
+    } catch {
+        return empty;
+    }
+}
+
+export function setSillyImagesProfileModel(newModelValue, sourcePref = 'auto', requestedProfileId = '') {
+    const cleanModel = String(newModelValue || '').trim();
+    if (!cleanModel) {
+        return { ok: false, reason: 'Название модели не может быть пустым.' };
+    }
+    if (sourcePref === 'off' || isNativeStSdActive(sourcePref)) {
+        return { ok: false, reason: 'Профиль SillyImages сейчас не активен.' };
+    }
+    const picked = pickEffectiveBucket(sourcePref);
+    if (!picked?.cfg) {
+        return { ok: false, reason: 'Настройки SillyImages не найдены.' };
+    }
+
+    const cfgBase = picked.cfg;
+    const profiles = Array.isArray(cfgBase.connectionProfiles)
+        ? cfgBase.connectionProfiles.filter((p) => p && typeof p === 'object' && p.id)
+        : [];
+    const explicitId = String(requestedProfileId || '').trim();
+    const selectedProfile = explicitId ? (profiles.find((p) => p.id === explicitId) || null) : null;
+    if (explicitId && !selectedProfile) {
+        return { ok: false, reason: 'Выбранный профиль не найден в SillyImages.' };
+    }
+    const activeProfile = cfgBase.activeConnectionProfileId
+        ? (profiles.find((p) => p.id === cfgBase.activeConnectionProfileId) || null)
+        : null;
+    const targetProfile = selectedProfile || (!explicitId ? activeProfile : null);
+    const isActiveTarget = !explicitId
+        || !targetProfile
+        || Boolean(cfgBase.activeConnectionProfileId && targetProfile.id === cfgBase.activeConnectionProfileId);
+
+    const effectiveApiType = String(
+        (isActiveTarget ? (cfgBase.apiType || targetProfile?.apiType) : targetProfile?.apiType) || '',
+    ).toLowerCase().trim();
+
+    if (isActiveTarget && targetProfile) {
+        copyDefinedConnectionFieldsToProfile(cfgBase, targetProfile);
+    }
+    if (targetProfile) {
+        applyModelValueToSillyImagesObject(targetProfile, effectiveApiType, cleanModel);
+    }
+    if (isActiveTarget) {
+        applyModelValueToSillyImagesObject(cfgBase, effectiveApiType, cleanModel);
+        syncSillyImagesDomModelField(effectiveApiType, cleanModel);
+    }
+
+    const resolvedAfter = resolveIsolatedImageConfig(cfgBase, explicitId);
+    const cacheKey = buildProfileModelsCacheKey(picked.key, resolvedAfter);
+    const prevCached = fetchedProfileModelsCache.get(cacheKey) || [];
+    if (!prevCached.some((m) => m.id === cleanModel)) {
+        fetchedProfileModelsCache.set(cacheKey, [{ id: cleanModel, label: cleanModel }, ...prevCached]);
+    }
+
+    const ctx = getTavernContext();
+    if (typeof ctx?.saveSettingsDebounced === 'function') {
+        ctx.saveSettingsDebounced();
+    }
+
+    return {
+        ok: true,
+        model: cleanModel,
+        apiType: effectiveApiType,
+        profileId: targetProfile?.id || '',
+        profileName: targetProfile?.name || 'Default',
+        isActiveTarget,
+    };
+}
+
+async function fetchModelsFallbackHttp(runtimeSettings) {
+    const apiType = String(runtimeSettings?.apiType || '').toLowerCase().trim();
+    const apiKey = String(runtimeSettings?.apiKey || '').trim();
+    const rawEp = normalizeProviderEndpoint(apiType, String(runtimeSettings?.endpoint || ''));
+
+    if (apiType === 'novelai') {
+        return getNovelAiStandardOptionList();
+    }
+    if (apiType === 'naistera') {
+        const base = rawEp || 'https://naistera.org';
+        const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+        const r = await fetch(`${base.replace(/\/+$/, '')}/api/models`, { method: 'GET', headers });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        const arr = Array.isArray(data) ? data : (Array.isArray(data?.models) ? data.models : (Array.isArray(data?.data) ? data.data : []));
+        return arr.map(normalizeModelOptionEntry).filter(Boolean);
+    }
+    if (apiType === 'openrouter') {
+        const base = (rawEp || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
+        const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+        const r = await fetch(`${base}/models`, { method: 'GET', headers });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        const arr = Array.isArray(data?.data) ? data.data : [];
+        const imgFiltered = arr.filter((m) => {
+            const outMod = m?.architecture?.output_modalities;
+            if (Array.isArray(outMod) && outMod.includes('image')) return true;
+            const idLow = String(m?.id || '').toLowerCase();
+            return FALLBACK_IMAGE_MODEL_KEYWORDS.some((kw) => idLow.includes(kw));
+        });
+        return (imgFiltered.length > 0 ? imgFiltered : arr).map((m) => ({ id: String(m.id), label: String(m.id) }));
+    }
+    if (apiType === 'gemini' || apiType === 'google') {
+        if (!apiKey) throw new Error('API-ключ не задан в профиле.');
+        const base = (rawEp || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+        try {
+            const r = await fetch(`${base}/v1beta/models?key=${encodeURIComponent(apiKey)}`, { method: 'GET' });
+            if (r.ok) {
+                const data = await r.json();
+                const arr = Array.isArray(data?.models) ? data.models : [];
+                const ids = arr
+                    .map((m) => String(m?.name || m?.id || '').replace(/^models\//i, '').trim())
+                    .filter((id) => id && FALLBACK_IMAGE_MODEL_KEYWORDS.some((kw) => id.toLowerCase().includes(kw)));
+                if (ids.length > 0) return ids.map((id) => ({ id, label: id }));
+            }
+        } catch {}
+    }
+
+    const ep = (rawEp || (apiType === 'electronhub' ? 'https://api.electronhub.ai' : 'https://api.openai.com')).replace(/\/+$/, '');
+    if (!apiKey && apiType !== 'pollinations') {
+        throw new Error('В выбранном профиле не заполнен API-ключ.');
+    }
+    const url = /\/v1$/i.test(ep) ? `${ep}/models` : `${ep}/v1/models`;
+    const r = await fetch(url, {
+        method: 'GET',
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    const arr = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
+    const allIds = arr.map((m) => String(typeof m === 'string' ? m : (m?.id || m?.name || '')).trim()).filter(Boolean);
+    const matched = allIds.filter((id) => {
+        const low = id.toLowerCase();
+        return FALLBACK_IMAGE_MODEL_KEYWORDS.some((kw) => low.includes(kw));
+    });
+    const finalIds = matched.length > 0 ? matched : allIds.slice(0, 120);
+    return finalIds.map((id) => ({ id, label: id }));
+}
+
+export async function fetchImageModelsForProfile(sourcePref = 'auto', requestedProfileId = '') {
+    if (sourcePref === 'off' || isNativeStSdActive(sourcePref)) {
+        return { ok: false, reason: 'Профиль SillyImages сейчас не выбран.', models: [] };
+    }
+    const picked = pickEffectiveBucket(sourcePref);
+    if (!picked?.cfg) {
+        return { ok: false, reason: 'Настройки SillyImages не найдены.', models: [] };
+    }
+    const cfgBase = picked.cfg;
+    const imgCfg = resolveIsolatedImageConfig(cfgBase, requestedProfileId);
+    const apiType = String(imgCfg.apiType || '').toLowerCase().trim();
+
+    if (imgCfg.rawEndpoint) {
+        const snap = getAvailableModelsForImageProfile(sourcePref, requestedProfileId);
+        return {
+            ok: false,
+            rawEndpoint: true,
+            reason: 'В профиле включён прямой URL (Raw Endpoint) — введите ID модели кнопкой-карандашом.',
+            models: snap.models,
+        };
+    }
+
+    if (apiType === 'novelai') {
+        const list = getNovelAiStandardOptionList();
+        fetchedProfileModelsCache.set(buildProfileModelsCacheKey(picked.key, imgCfg), list);
+        const snap = getAvailableModelsForImageProfile(sourcePref, requestedProfileId);
+        return { ok: true, count: list.length, models: snap.models };
+    }
+
+    const runtimeSettings = buildSillyImagesRuntimeSettings(imgCfg);
+    const bridge = await ensureLiveSillyImagesBridge();
+    let fetchedRaw = null;
+
+    if (bridge) {
+        const byApiProvider = typeof bridge.getProviderById === 'function'
+            ? bridge.getProviderById(runtimeSettings.apiType)
+            : null;
+        const resolvedProvider = typeof bridge.resolveActiveProvider === 'function'
+            ? bridge.resolveActiveProvider(runtimeSettings)
+            : null;
+        const candidates = [byApiProvider, resolvedProvider].filter((p, idx, arr) => p && typeof p.fetchModels === 'function' && arr.indexOf(p) === idx);
+
+        for (const prov of candidates) {
+            try {
+                if (prov.fetchModels.length >= 1) {
+                    fetchedRaw = await prov.fetchModels(runtimeSettings);
+                } else {
+                    const savedKeys = ['apiType', 'endpoint', 'rawEndpoint', 'apiKey', 'model', 'naisteraModel', 'novelaiModel'];
+                    const backup = {};
+                    for (const k of savedKeys) backup[k] = cfgBase[k];
+                    try {
+                        for (const k of savedKeys) cfgBase[k] = runtimeSettings[k];
+                        fetchedRaw = await prov.fetchModels();
+                    } finally {
+                        for (const k of savedKeys) cfgBase[k] = backup[k];
+                    }
+                }
+                if (Array.isArray(fetchedRaw) && fetchedRaw.length > 0) break;
+            } catch {
+                // Fall back to next candidate or direct endpoint query
+            }
+        }
+    }
+
+    if (!Array.isArray(fetchedRaw) || fetchedRaw.length === 0) {
+        fetchedRaw = await fetchModelsFallbackHttp(runtimeSettings);
+    }
+
+    const normalized = [];
+    const seen = new Set();
+    for (const item of (Array.isArray(fetchedRaw) ? fetchedRaw : [])) {
+        const norm = normalizeModelOptionEntry(item);
+        if (norm && !seen.has(norm.id)) {
+            seen.add(norm.id);
+            normalized.push(norm);
+        }
+    }
+
+    const cacheKey = buildProfileModelsCacheKey(picked.key, imgCfg);
+    fetchedProfileModelsCache.set(cacheKey, normalized);
+    const snap = getAvailableModelsForImageProfile(sourcePref, requestedProfileId);
+    return {
+        ok: true,
+        count: normalized.length,
+        models: snap.models,
+        currentModel: snap.currentModel,
+    };
+}
+

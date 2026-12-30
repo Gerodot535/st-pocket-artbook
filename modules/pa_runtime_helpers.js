@@ -1,10 +1,10 @@
-import { STYLE_ONLY_REF_INSTRUCTION } from './pa_prompts.js?v=1.9.0-beta-my8r7esm';
-import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.9.0-beta-my8r7esm';
+import { STYLE_ONLY_REF_INSTRUCTION } from './pa_prompts.js?v=1.9.4-beta-my921su5';
+import { matchSillyImagesReferencesByText } from './pab_art_engine.js?v=1.9.4-beta-my921su5';
 // Pocket Artbook v1.5.0-beta — Clean Chat History Slice, SillyImages Chat Art Discovery, Preset-Safe Outgoing Memory & Zero-Bloat Storage
 // Strict rules: zero emojis in code, zero duplicate character definitions in chat history when preset carries <DATABASE>.
 
-import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.9.0-beta-my8r7esm';
-import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.9.0-beta-my8r7esm';
+import { getTavernContext, urlToDataUrl, lastRequestDiagnostics } from './pab_core_utils.js?v=1.9.4-beta-my921su5';
+import { presetCarriesCharacterDefinitions } from './pab_llm_runner.js?v=1.9.4-beta-my921su5';
 
 const HANGUL_FILLER_RE = /[\u3164\uFFA0]+/g;
 let internalRunning = false;
@@ -900,19 +900,26 @@ export function sanitizeGroupRecordForSettingsDiet(g) {
     return {
         ...g,
         hiddenDescription: String(g.hiddenDescription || '').slice(0, 2600),
-        images: Array.isArray(g.images) ? g.images.map((im) => ({
-            url: im?.url || '',
-            caption: String(im?.caption || '').slice(0, 180),
-            resolvedAspect: String(im?.resolvedAspect || ''),
-            aspectRatio: String(im?.aspectRatio || ''),
-            charsInFrame: String(im?.charsInFrame || 'auto'),
-            blockAutoContinuity: Boolean(im?.blockAutoContinuity),
-            sentAsRefCount: Number(im?.sentAsRefCount) || 0,
-            storyCaption: String(im?.storyCaption || '').slice(0, 1800),
-            prompt: String(im?.prompt || '').slice(0, 3200),
-            matchContext: String(im?.matchContext || '').slice(0, 220),
-            error: String(im?.error || '').slice(0, 320),
-        })) : [],
+        images: Array.isArray(g.images) ? g.images.map((im) => {
+            const cleanIm = {
+                url: im?.url || '',
+                caption: String(im?.caption || '').slice(0, 180),
+                resolvedAspect: String(im?.resolvedAspect || ''),
+                aspectRatio: String(im?.aspectRatio || ''),
+                charsInFrame: String(im?.charsInFrame || 'auto'),
+                blockAutoContinuity: Boolean(im?.blockAutoContinuity),
+                sentAsRefCount: Number(im?.sentAsRefCount) || 0,
+                storyCaption: String(im?.storyCaption || '').slice(0, 1800),
+                prompt: String(im?.prompt || '').slice(0, 3200),
+                matchContext: String(im?.matchContext || '').slice(0, 220),
+                error: String(im?.error || '').slice(0, 320),
+            };
+            if (im?.negativePrompt) cleanIm.negativePrompt = String(im.negativePrompt).slice(0, 1200);
+            if (im?.hiddenSlotDesc) cleanIm.hiddenSlotDesc = String(im.hiddenSlotDesc).slice(0, 1800);
+            if (im?.styleIdOverride !== undefined) cleanIm.styleIdOverride = String(im.styleIdOverride).slice(0, 160);
+            if (im?.customStyleOverride !== undefined) cleanIm.customStyleOverride = String(im.customStyleOverride).slice(0, 1200);
+            return cleanIm;
+        }) : [],
     };
 }
 
@@ -997,7 +1004,7 @@ export function buildContextArtsPayloadForSlot(root, profileCfg, group, slotIdx)
             label: p.title || 'Выбранный арт чата',
             sourceTag: p.remainingUses === -1 ? 'В Арт-гене (постоянно)' : `В Арт-гене (осталось: ${p.remainingUses})`,
         }));
-    if ((group?.isComic || group?.kind === 'comic') && profileCfg?.comicAutoContinuity !== false) {
+    if ((group?.isComic || group?.kind === 'comic') && profileCfg?.comicAutoContinuity === true) {
         if (slotIdx > 0 && group?.images?.[slotIdx - 1]?.url) {
             const prevUrl = group.images[slotIdx - 1].url;
             if (!out.some((x) => x.url === prevUrl)) out.unshift({ url: prevUrl, label: `Предыдущий кадр (#${slotIdx})`, sourceTag: 'Авто-связка кадров комикса' });

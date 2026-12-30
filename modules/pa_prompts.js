@@ -198,18 +198,18 @@ export function buildOnArtLanguageDirective(onArtLanguage = 'auto', customLang =
 
 export function buildComicFormatRules(comicPreset = 'auto', comicCustomNote = '') {
     const presetMap = {
-        auto: 'SELECTED COMIC FORMAT: SEQUENTIAL COMIC — craft an engaging, visually varied multi-panel layout with any panel count, shapes, and rhythm that best serve the scene.',
-        manhwa: 'SELECTED COMIC FORMAT: KOREAN MANHWA / WEBTOON — bring the scene to life in Korean manhwa / webtoon format with natural panel proportions, flow, and any fitting panel count.',
-        bara: 'SELECTED COMIC FORMAT: BARA MANGA / BARA COMIC — bring the scene to life as a Bara manga / Bara comic celebrating expressive presence and acting with varied panel sizes and any natural panel count.',
-        manga: 'SELECTED COMIC FORMAT: JAPANESE MANGA — bring the scene to life as an expressive Japanese manga page with varied panel shapes, scale contrasts, and any fitting panel count.',
-        western: 'SELECTED COMIC FORMAT: WESTERN COMIC / GRAPHIC NOVEL — bring the scene to life as a Western comic / graphic novel page with varied panel sizes, pacing, and any fitting panel count.',
-        yonkoma: 'SELECTED COMIC FORMAT: 4-KOMA COMIC STRIP — bring the scene to life as an expressive 4-koma comic strip with lively rhythm and timing.',
+        auto: 'COMIC REQUEST: Write a visual prompt for a multi-panel comic page based on this scene, freely choosing the page composition, panel arrangement, framing, and visual rhythm that best fit the moment.',
+        manhwa: 'COMIC REQUEST: Write a visual prompt for a KOREAN MANHWA / WEBTOON page. GENRE REFERENCE: Korean manhwa and webtoons are renowned for cinematic vertical storytelling flow, expressive sense of space and dramatic pauses, emotional close-ups of eyes, hands, and gestures, and atmospheric lighting.',
+        bara: 'COMIC REQUEST: Write a visual prompt for a BARA MANGA / BARA COMIC page. GENRE REFERENCE: Bara is an authorial manga and comic genre centered on expressive male characters, renowned for bold, weighty, tactile depiction of masculine physiques, vivid facial and bodily emotion, strong physical presence, and palpable chemistry between characters.',
+        manga: 'COMIC REQUEST: Write a visual prompt for a JAPANESE MANGA page. GENRE REFERENCE: Japanese manga is renowned for expressive sequential page direction, dynamic contrasts of pace, emotion, and motion, expressive character postures, and punchy dramatic emphasis.',
+        western: 'COMIC REQUEST: Write a visual prompt for a WESTERN COMIC / GRAPHIC NOVEL page. GENRE REFERENCE: Western comics and graphic novels are renowned for dramatic cinematic staging, deep spatial perspective, bold interplay of light, shadow, and environment, and rich visual storytelling.',
+        yonkoma: 'COMIC REQUEST: Write a visual prompt for a 4-KOMA COMIC STRIP. GENRE REFERENCE: 4-koma (yonkoma) is a four-panel sequential comic strip renowned for its four-beat storytelling structure (setup, development, twist, and final punchline or emotional payoff), crisp timing, and expressive character reactions.',
     };
     const base = presetMap[comicPreset] || presetMap.auto;
     const custom = String(comicCustomNote || '').trim()
         ? `\nUSER GLOBAL COMIC PREFERENCE: ${String(comicCustomNote).trim()}`
         : '';
-    const promptMandate = '\nVISUAL PROMPT INTEGRATION: Weave the chosen comic format and your panel layout directly into the English visual_prompt.';
+    const promptMandate = '\nVISUAL PROMPT INTEGRATION: Bring the character and spirit of this comic format naturally into your English visual_prompt without forcing rigid panel templates.';
     return base + custom + promptMandate;
 }
 
@@ -246,7 +246,19 @@ const NO_CHARACTERS_ENFORCEMENT_BLOCK = [
     '- Explicitly state inside every English visual_prompt: "no humans, no characters, no people in frame, uninhabited view".',
 ].join('\n');
 
-function buildCoreDirectorRules({ roleMode = 'scene', allowCharacters = true, artCount = 1 } = {}) {
+export function buildSystemArtStyleHarmonyBlock(attachedStyleText = '') {
+    const clean = String(attachedStyleText || '').trim();
+    if (!clean) return '';
+    return [
+        '\n### SYSTEM-ATTACHED ART STYLE (CONTEXT FOR PROMPT HARMONY):',
+        'The system will automatically attach the <STYLE> block below to the final image generation request on its own. Read this style as your artistic reference and adapt the scene staging, lighting, mood, textures, and visual details in your visual_prompt so your prompt and this style blend harmoniously as one cohesive artwork — while leaving the style text itself for the system to insert rather than repeating, copying, paraphrasing, or re-describing it inside visual_prompt:',
+        '<STYLE>',
+        clean,
+        '</STYLE>',
+    ].join('\n');
+}
+
+function buildCoreDirectorRules({ roleMode = 'scene', allowCharacters = true, artCount = 1, hasCustomButton = false, hasAttachedStyle = false } = {}) {
     const roleMap = {
         portrait: 'You are a character portrait artist working from the character definitions and roleplay context above.',
         scene: 'You are a standalone scene illustrator working from the character definitions and roleplay context above.',
@@ -266,13 +278,15 @@ function buildCoreDirectorRules({ roleMode = 'scene', allowCharacters = true, ar
     if (artCount > 1) {
         rules.push('3. DISTINCT SERIES: Make every requested artwork genuinely distinct.');
     }
-    if (roleMode === 'scene' || roleMode === 'portrait') {
-        rules.push('4. STYLE SEPARATION: Keep medium and brushwork unforced so the user\'s external style preset works cleanly.');
+    if (hasAttachedStyle) {
+        rules.push('4. STYLE HARMONY: Shape staging, lighting, atmosphere, and visual details so your prompt pairs naturally with the system-attached <STYLE> reference below without repeating, paraphrasing, or re-describing the style text itself.');
+    } else if (!hasCustomButton && (roleMode === 'scene' || roleMode === 'portrait')) {
+        rules.push('4. STYLE SEPARATION: Keep medium and brushwork unforced unless requested by the user so their external style preset works cleanly.');
     } else {
-        rules.push('4. FORMAT INTEGRATION: Weave the selected format directly into visual_prompt.');
+        rules.push('4. CREATIVE EXECUTION: Decide the visual presentation, composition, and staging freely to fit the requested format, custom button, or genre without stereotyped templates.');
     }
     rules.push(
-        '5. MULTI-LINE CATEGORIES: Format visual_prompt as separate lines "CATEGORY TITLE: description" (separated by line breaks, never one merged paragraph). Invent the category titles and count freely for each artwork.' + ((roleMode === 'comic' || roleMode === 'concept' || roleMode === 'special') ? ' Put each panel or view on its own line.' : ''),
+        '5. MULTI-LINE CATEGORIES: Format visual_prompt as separate lines "CATEGORY TITLE: description" (separated by line breaks, never one merged paragraph). Invent the category titles and count freely for each artwork.' + ((roleMode === 'concept' || roleMode === 'special') ? ' Put each view or section on its own line.' : ''),
         '6. ARTWORK DESCRIPTION: Write [[PA_NOTE]] / hidden_description strictly in the chat language (3-6 sentences) describing ONLY what is depicted on the generated artwork itself — never retell earlier chat history.',
     );
     return rules.join('\n');
@@ -345,6 +359,7 @@ export function buildInstantArtbookTask({
     withStoryCaption = false,
     aiNegativePrompt = false,
     transportMode = 'json_schema',
+    attachedStyleText = '',
     activeRefiningPrompts = [],
     userRefinement = '',
     sceneContext = '',
@@ -417,10 +432,17 @@ export function buildInstantArtbookTask({
     }
 
     // 2. ALL 100% OF POCKET ARTBOOK PROMPTS & INSTRUCTIONS UNIFIED AFTER CHAT HISTORY!
+    const cleanAttachedStyle = String(attachedStyleText || '').trim();
     const roleMode = effectiveIsComic
         ? 'comic'
         : (effectiveIsConcept ? 'concept' : (effectiveIsPortrait ? 'portrait' : (effectiveIsSpecialBtn ? 'special' : 'scene')));
-    const dynamicCoreRules = buildCoreDirectorRules({ roleMode, allowCharacters: effectiveAllowChars, artCount: safeCount });
+    const dynamicCoreRules = buildCoreDirectorRules({
+        roleMode,
+        allowCharacters: effectiveAllowChars,
+        artCount: safeCount,
+        hasCustomButton: Boolean(cbPrompt),
+        hasAttachedStyle: Boolean(cleanAttachedStyle),
+    });
     lines.push('[POCKET ARTBOOK // COMPLETE VISUAL DIRECTOR INSTRUCTIONS — APPLY TO THE CONTEXT ABOVE]');
     if (isPresetMode) {
         lines.push(dynamicCoreRules);
@@ -518,7 +540,7 @@ export function buildInstantArtbookTask({
             const resolvedBtnComic = customButton?.comicMode ? customButton.comicMode : comicPreset;
             lines.push(buildComicFormatRules(resolvedBtnComic, comicCustomNote));
             if (!isComicArtPlusStory) {
-                lines.push('COMIC PANEL & BUBBLE STRUCTURE INSIDE English visual_prompt: Format the English visual_prompt as separate "CATEGORY: description" lines with each sequential panel on its own line ("Panel 1: ..." on one line, "Panel 2: ..." on the next), with clean gutters and distinct character staging' + (onArtLanguage === 'none' ? ' and one ultra-short textless note on the final line.' : ', inviting the image generator to draw comic speech bubbles / thought bubbles containing exact spoken lines in double quotes — always anchoring each bubble tail to the speaker using their name PLUS a 1-3 word visual appearance tag (especially when the line addresses another character by name!) and freely giving the player persona lively spoken dialogue alongside other characters!'));
+                lines.push('COMIC PANEL & BUBBLE STRUCTURE INSIDE English visual_prompt: Format the English visual_prompt as separate "CATEGORY: description" lines, choosing the panel composition, pacing, and visual style freely according to the button blueprint and scene' + (onArtLanguage === 'none' ? ' with one ultra-short textless note on the final line.' : ', inviting the image generator to draw comic speech bubbles / thought bubbles containing exact spoken lines in double quotes — always anchoring each bubble tail to the speaker using their name PLUS a 1-3 word visual appearance tag (especially when the line addresses another character by name!) and freely giving the player persona lively spoken dialogue alongside other characters!'));
             }
         } else if (cbType === 'special') {
             lines.push('FULL-SCALE BLUEPRINT EXECUTION: Follow EVERY layout category, framing element, graphic ornament, text/infographic card, and focal hierarchy in the button blueprint above at bold, commanding, full-bleed print/magazine scale — never shrink figures or details into tiny sparse doodles!');
@@ -546,7 +568,7 @@ export function buildInstantArtbookTask({
                 lines.push([
                     '\n### SUBJECT: SILENT TEXTLESS MULTI-PANEL COMIC PAGE ON 1 SINGLE ARTWORK + LITERARY STORY BENEATH',
                     buildComicFormatRules(comicPreset, comicCustomNote),
-                    'Compose a dynamic multi-panel comic page on one single canvas — freely choosing whatever number, sizes, and arrangement of panels best express the rhythm of the moment, with clean gutters separating panels so figures, clothes, and hands never blend across borders — putting each panel on its own separate line in visual_prompt, telling the beat purely through expressive acting, staging, and body language, accompanied by a vivid literary story block beneath the artwork. Keep one ultra-short textless note on the final line of visual_prompt.',
+                    'Decide the panel composition, framing, and sequential flow freely to suit this scene and comic genre, formatting visual_prompt as separate "CATEGORY: description" lines and telling the beat purely through expressive acting, staging, and body language, accompanied by a vivid literary story block beneath the artwork. Keep one ultra-short textless note on the final line of visual_prompt.',
                 ].join('\n'));
             } else {
                 lines.push([
@@ -558,11 +580,11 @@ export function buildInstantArtbookTask({
             }
         } else {
             lines.push([
-                `\n### SUBJECT: MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS (${safeCount === 1 ? '1 full multi-panel comic page with a creative, varied panel layout' : `${safeCount} sequential multi-panel comic pages continuing beat-by-beat with creative, varied panel layouts`})`,
+                `\n### SUBJECT: MULTI-PANEL COMIC PAGE ON ONE SINGLE CANVAS (${safeCount === 1 ? '1 full multi-panel comic page' : `${safeCount} sequential multi-panel comic pages continuing beat-by-beat`})`,
                 buildComicFormatRules(comicPreset, comicCustomNote),
                 'CREATIVE MULTI-PANEL STORYBOARDING INSIDE English visual_prompt:',
-                '- Freely choose any panel count, sizes, shapes, and layout flow, keeping clean gutters between panels so adjacent figures, garments, and hands stay distinct.',
-                '- Organize visual_prompt as separate "CATEGORY: description" lines and put each panel on its own line ("Panel 1: ...", next line "Panel 2: ...") so faces, hair, current clothing, and anatomy stay consistent across the page.',
+                '- Freely decide the page composition, panel count, panel shapes, framing, and visual rhythm that best bring this scene and comic genre to life without relying on fixed layout templates, keeping characters\' faces, hair, and current clothing consistent across the page.',
+                '- Organize visual_prompt as separate "CATEGORY: description" lines with freely chosen headings.',
                 onArtLanguage === 'none'
                     ? '- Let the story shine purely through expressive acting, gestures, and dynamic panel staging, closing visual_prompt with one ultra-short textless note on the last line.'
                     : [
@@ -616,6 +638,10 @@ export function buildInstantArtbookTask({
     const cleanRefiningList = (Array.isArray(activeRefiningPrompts) ? activeRefiningPrompts : [])
         .map((x) => String(x || '').trim())
         .filter(Boolean);
+
+    if (cleanAttachedStyle) {
+        lines.push(buildSystemArtStyleHarmonyBlock(cleanAttachedStyle));
+    }
 
     if (cleanRefiningList.length > 0) {
         lines.push([
@@ -698,10 +724,12 @@ export function buildRefineSingleSlotPromptTask({
     customOnArtLanguage = '',
     allowCharacters = true,
     forceTextless = false,
+    attachedStyleText = '',
     activeRefiningPrompts = [],
     transportMode = 'json_schema',
 }) {
     const isPresetMode = transportMode === 'prefill_user_msg';
+    const cleanAttachedStyle = String(attachedStyleText || '').trim();
     const langRule = forceTextless
         ? 'ON-ART TEXT & LETTERING: STRICTLY DISABLED — keep the illustration purely visual without text; put only one ultra-short textless note on the final line of the revised visual_prompt.'
         : buildOnArtLanguageDirective(onArtLanguage, customOnArtLanguage);
@@ -713,6 +741,9 @@ export function buildRefineSingleSlotPromptTask({
         '2. CLEAN OUTPUT: Output pure visual English without raw XML tags or negative meta-words.',
         `3. ${langRule}`,
     ];
+    if (cleanAttachedStyle) {
+        rules.push('4. STYLE HARMONY: Keep the revised prompt naturally harmonious with the system-attached <STYLE> reference below without repeating, paraphrasing, or re-describing the style text itself.');
+    }
 
     const parts = [];
     // 1. Scene history FIRST, all instructions AFTER!
@@ -731,6 +762,9 @@ export function buildRefineSingleSlotPromptTask({
     }
     if (!allowCharacters) {
         parts.push(NO_CHARACTERS_ENFORCEMENT_BLOCK);
+    }
+    if (cleanAttachedStyle) {
+        parts.push(buildSystemArtStyleHarmonyBlock(cleanAttachedStyle));
     }
     parts.push(`\n### PREVIOUS VISUAL PROMPT:\n${String(currentPrompt || '').trim()}`);
     if (currentCaption) parts.push(`\n### PREVIOUS CAPTION: ${currentCaption}`);
@@ -758,7 +792,7 @@ export function buildRefineSingleSlotPromptTask({
     }
 
     return {
-        system: [...rules, '4. Output valid JSON matching the schema with caption (Russian) and revised_visual_prompt (English).'].join('\n'),
+        system: [...rules, `${cleanAttachedStyle ? '5' : '4'}. Output valid JSON matching the schema with caption (Russian) and revised_visual_prompt (English).`].join('\n'),
         user: parts.join('\n'),
         presetCorrectionPrompt: '',
     };
@@ -800,7 +834,7 @@ export function buildUniversalCustomButtonPromptTask(
     const catGuidance = buttonType === 'concept'
         ? 'TYPE: CONCEPT ART / CHARACTER SHEET / DESIGN BOARD — build a richly structured, full-scale visual blueprint organized into clear numbered categories that preserve commanding figure proportions, multi-panel density, graphic design polish, and every distinct category of visual information.'
         : buttonType === 'comic'
-            ? 'TYPE: COMIC / SEQUENTIAL STORY — design an adaptable comic/storyboard instruction focusing on pacing, panel rhythm, natural character staging, acting, and dialogue/SFX (never force awkward camera angles).'
+            ? 'TYPE: COMIC / SEQUENTIAL STORY — design an adaptable comic instruction covering genre mood, visual style (whenever part of the user\'s idea or example image), pacing, panel composition, natural character acting, and dialogue/SFX.'
             : buttonType === 'portrait'
                 ? 'TYPE: CHARACTER PORTRAIT — design a standalone character portrait instruction (no panels, no concept diagrams, characters always present) focusing on expressive framing, lighting, pose, emotion, and atmosphere.'
                 : buttonType === 'scene'
